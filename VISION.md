@@ -1,11 +1,20 @@
-# Vision
+# LifeCompass — Vision
 
-Describe the long-term vision for this project.
+Personal AI experiments around a "life compass": an agent-assisted view of
+goals, time, and decisions that actually changes week-to-week behavior.
 
 ## Who it serves
 
-Describe the people this project serves and the problem it addresses.
+Henry, personally. This is the sandbox for personal-agent product ideas before
+any of them become Herald products.
+
+## What works today
+
+- Next.js scaffold only. No experiments recorded in-repo yet.
 
 ## Roadmap
 
-Add roadmap items as Markdown checkboxes when they are defined.
+- [ ] Define the first experiment: one question LifeCompass should answer
+      weekly (e.g. "what did I say I'd do, and what actually happened?")
+- [ ] Build the smallest data loop that answers it
+- [ ] Run it for four consecutive weeks and record whether it changed anything
