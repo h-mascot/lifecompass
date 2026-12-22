@@ -27,7 +27,13 @@ function AuthContent() {
       : await signIn(email, password);
 
     if (error) {
-      setMessage({ type: 'error', text: error.message });
+      const unreachable = /failed to fetch|network|fetch/i.test(error.message);
+      setMessage({
+        type: 'error',
+        text: unreachable
+          ? 'Unable to reach the sign-in service. Continue as a guest, or try again later.'
+          : error.message,
+      });
     } else {
       if (isSignUp) {
         setMessage({ type: 'success', text: 'Account created! Signing you in...' });

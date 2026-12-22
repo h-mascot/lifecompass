@@ -15,6 +15,9 @@ export default function DashboardPage() {
   const { user: authUser, signOut } = useAuth();
   const {
     reflections,
+    currentReflection,
+    responses,
+    getProgress,
     loadReflection,
     upgradeMode,
     canUpgrade,
@@ -27,15 +30,29 @@ export default function DashboardPage() {
 
   const currentYear = new Date().getFullYear();
 
+  // Include the active in-progress journey, which is stored separately until completion.
+  const visibleReflections = useMemo(() => {
+    if (!currentReflection || currentReflection.completed) return reflections;
+    if (reflections.some((r) => r.id === currentReflection.id)) return reflections;
+    return [
+      ...reflections,
+      {
+        ...currentReflection,
+        responses,
+        progress: getProgress(),
+      },
+    ];
+  }, [reflections, currentReflection, responses, getProgress]);
+
   // Group reflections by year
   const reflectionsByYear = useMemo(() => {
     const grouped: Record<number, Reflection[]> = {};
-    reflections.forEach((r) => {
+    visibleReflections.forEach((r) => {
       if (!grouped[r.year]) grouped[r.year] = [];
       grouped[r.year].push(r);
     });
     return grouped;
-  }, [reflections]);
+  }, [visibleReflections]);
 
   // Current year reflections
   const currentYearReflections = reflectionsByYear[currentYear] || [];
@@ -136,9 +153,9 @@ export default function DashboardPage() {
               {authUser ? `Welcome back${storeUser?.fullName ? `, ${storeUser.fullName}` : ''}!` : 'Your Reflections'}
             </h1>
             <p className="text-[var(--text-muted)]">
-              {reflections.length === 0
+              {visibleReflections.length === 0
                 ? "You haven't started any reflections yet."
-                : `You have ${reflections.length} reflection${reflections.length > 1 ? 's' : ''}.`}
+                : `You have ${visibleReflections.length} reflection${visibleReflections.length > 1 ? 's' : ''}.`}
             </p>
           </motion.div>
 
@@ -263,7 +280,7 @@ export default function DashboardPage() {
           )}
 
           {/* Empty state */}
-          {reflections.length === 0 && (
+          {visibleReflections.length === 0 && (
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}

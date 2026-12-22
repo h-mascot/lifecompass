@@ -50,6 +50,7 @@ function HomeContent() {
     setTheme,
     mode,
     reflections,
+    currentReflection,
     startReflection,
     loadReflection,
     upgradeMode,
@@ -77,8 +78,13 @@ function HomeContent() {
     }
   }, [searchParams]);
 
-  // Check if user has an in-progress journey
-  const hasInProgressJourney = mode && Object.keys(responses).length > 0;
+  // Check if user has an in-progress journey. Completed reflections keep
+  // mode/responses in the store, so they must not be treated as unfinished.
+  const hasInProgressJourney = Boolean(
+    mode &&
+    Object.keys(responses).length > 0 &&
+    !currentReflection?.completed
+  );
   const progress = getProgress();
 
   // Get completed reflections for current year
