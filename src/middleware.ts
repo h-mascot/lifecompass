@@ -1,6 +1,33 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
+const AUTH_REFRESH_TIMEOUT_MS = 1500;
+
+function hasSupabaseAuthCookie(request: NextRequest) {
+  return request.cookies.getAll().some(({ name }) =>
+    name.startsWith('sb-') && name.includes('auth-token')
+  );
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Supabase auth refresh timed out after ${ms}ms`));
+    }, ms);
+
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
 export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
@@ -11,6 +38,12 @@ export async function middleware(request: NextRequest) {
 
   // Guest/local use should still work if auth is not configured.
   if (!supabaseUrl || !supabaseAnonKey) {
+    return supabaseResponse;
+  }
+
+  // No session cookie means there is nothing to refresh. Skip the network
+  // call so a dead auth host cannot delay the landing page.
+  if (!hasSupabaseAuthCookie(request)) {
     return supabaseResponse;
   }
 
@@ -34,9 +67,9 @@ export async function middleware(request: NextRequest) {
       },
     });
 
-    // Refresh the session if it exists. A dead or unreachable auth host
-    // must not take down every page for visitors who still have cookies.
-    await supabase.auth.getUser();
+    // getUser() can hang on an unreachable auth host instead of throwing.
+    // Bound the wait so middleware cannot hit Vercel's invocation timeout.
+    await withTimeout(supabase.auth.getUser(), AUTH_REFRESH_TIMEOUT_MS);
   } catch (error) {
     console.error('Supabase session refresh failed:', error);
   }
