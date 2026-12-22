@@ -28,7 +28,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { setUser: setStoreUser, setIsGuest, loadFromCloud } = useCompassStore();
 
   useEffect(() => {
-    const supabase = getSupabase();
+    let supabase: ReturnType<typeof getSupabase>;
+    try {
+      supabase = getSupabase();
+    } catch (error) {
+      console.error('Supabase client failed to initialize:', error);
+      setIsLoading(false);
+      return;
+    }
 
     // Get initial session
     supabase.auth.getSession().then(async ({ data: { session } }) => {
@@ -52,6 +59,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      setIsLoading(false);
+    }).catch((error) => {
+      console.error('Failed to restore auth session:', error);
       setIsLoading(false);
     });
 
@@ -87,26 +97,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [setStoreUser, setIsGuest, loadFromCloud]);
 
   const signUp = async (email: string, password: string) => {
-    const supabase = getSupabase();
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-    });
-    return { error };
+    try {
+      const supabase = getSupabase();
+      const { error } = await supabase.auth.signUp({
+        email,
+        password,
+      });
+      return { error };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error('Unable to reach the sign-in service') };
+    }
   };
 
   const signIn = async (email: string, password: string) => {
-    const supabase = getSupabase();
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-    return { error };
+    try {
+      const supabase = getSupabase();
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      return { error };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error('Unable to reach the sign-in service') };
+    }
   };
 
   const signOut = async () => {
-    const supabase = getSupabase();
-    await supabase.auth.signOut();
+    try {
+      const supabase = getSupabase();
+      await supabase.auth.signOut();
+    } catch (error) {
+      console.error('Sign out failed:', error);
+    }
     // Explicitly clear local state
     setUser(null);
     setSession(null);

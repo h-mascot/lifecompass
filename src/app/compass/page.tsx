@@ -81,7 +81,7 @@ function QuestionCard({
                 <span>{area.name}</span>
               </span>
               <span className="text-[var(--accent)] font-display text-xl">
-                {ratings[area.id] || 0}
+                {ratings[area.id] ?? 5}
               </span>
             </div>
             <input
@@ -446,6 +446,27 @@ export default function CompassPage() {
 
   const currentQuestion = questions[currentQuestionIndex];
   const progress = getProgress();
+
+  // Persist default slider values so a rating question counts as answered
+  // even if the user never moves a control.
+  useEffect(() => {
+    if (!currentQuestion || currentQuestion.type !== 'rating') return;
+    const existing = responses[currentQuestion.id]?.value;
+    const ratings = (existing && typeof existing === 'object' && !Array.isArray(existing)
+      ? existing
+      : {}) as Record<string, number>;
+    const next = { ...ratings };
+    let changed = false;
+    for (const area of LIFE_AREAS) {
+      if (next[area.id] == null) {
+        next[area.id] = 5;
+        changed = true;
+      }
+    }
+    if (changed) {
+      setResponse(currentQuestion.id, next);
+    }
+  }, [currentQuestion, responses, setResponse]);
 
   // Determine current section
   const currentSection = currentQuestion?.section || 'past';
