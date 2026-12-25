@@ -9,6 +9,7 @@ const columns = {
 export type Table = keyof typeof columns;
 export const tables = Object.keys(columns) as Table[];
 export type Row = Record<string, unknown>;
+export const maxRows = 25_000;
 export type Dump = Record<Table, Row[]>;
 
 function decode(s: string, unicode = false) {
@@ -64,7 +65,7 @@ export function parseSql(input: string): Dump {
   // Full pg_dump files include functions such as handle_new_user, whose
   // bodies also contain INSERT statements. Skip those bodies and comments.
   const header =
-    /--[^\n]*|\/\*[\s\S]*?\*\/|"(?:""|[^"])*"|\bE'(?:''|\\[\s\S]|[^'\\])*'|'(?:''|[^'])*'|(?<![\w$\x80-\uFFFF])(\$(?:[A-Za-z_]\w*)?\$)|(?:(?:^|(?<=;))[ \t]*|\b)(INSERT\s+INTO|COPY)\s+(?:(?:"public"|public)\s*\.\s*)?"?(profiles|reflections|responses|achievements)\b"?\s*(?:\(([^)]*)\)\s*)?|(?:^|(?<=;))[ \t]*COPY[ \t][^;\n]*[ \t]FROM[ \t]+stdin[ \t]*;[^\n]*\n/gim;
+    /--[^\n]*|(\/\*)|"(?:""|[^"])*"|\bE'(?:''|\\[\s\S]|[^'\\])*'|'(?:''|[^'])*'|(?<![\w$\x80-\uFFFF])(\$(?:[A-Za-z_]\w*)?\$)|(?:(?:^|(?<=;))[ \t]*|\b)(INSERT\s+INTO|COPY)\s+(?:(?:"public"|public)\s*\.\s*)?"?(profiles|reflections|responses|achievements)\b"?\s*(?:\(([^)]*)\)\s*)?|(?:^|(?<=;))[ \t]*COPY[ \t][^;\n]*[ \t]FROM[ \t]+stdin[ \t]*;[^\n]*\n/gim;
   let pos = 0;
   function take(re: RegExp) {
     re.lastIndex = pos;
@@ -77,15 +78,25 @@ export function parseSql(input: string): Dump {
     if (!m) throw Error("Unsupported SQL data format");
     return m;
   }
+  let rows = 0;
+  function countRow() {
+    if (++rows > maxRows) throw Error("Too many archive rows");
+  }
   let match;
   while ((match = header.exec(input))) {
     if (match[1]) {
-      const end = input.indexOf(match[1], header.lastIndex);
-      if (end < 0) throw Error("Unterminated dollar quote");
-      header.lastIndex = end + match[1].length;
+      const end = input.indexOf("*/", header.lastIndex);
+      if (end < 0) throw Error("Unterminated block comment");
+      header.lastIndex = end + 2;
       continue;
     }
-    if (!match[2]) {
+    if (match[2]) {
+      const end = input.indexOf(match[2], header.lastIndex);
+      if (end < 0) throw Error("Unterminated dollar quote");
+      header.lastIndex = end + match[2].length;
+      continue;
+    }
+    if (!match[3]) {
       if (/^[ \t]*COPY/i.test(match[0])) {
         const terminator = /^\\\.\r?$/gm;
         terminator.lastIndex = header.lastIndex;
@@ -95,20 +106,21 @@ export function parseSql(input: string): Dump {
       continue;
     }
     pos = header.lastIndex;
-    const table = match[3].toLowerCase() as Table;
-    const names = match[4]
-      ? match[4].split(",").map((k) => k.trim().replace(/"/g, "").toLowerCase())
+    const table = match[4].toLowerCase() as Table;
+    const names = match[5]
+      ? match[5].split(",").map((k) => k.trim().replace(/"/g, "").toLowerCase())
       : columns[table].split(" ");
     if (
       names.some((n) => !/^\w+$/.test(n)) ||
       new Set(names).size !== names.length
     )
       throw Error("Invalid column list");
-    if (match[2].toLowerCase() === "copy") {
+    if (match[3].toLowerCase() === "copy") {
       requireToken(/from\s+stdin\s*;[^\n]*\n/iy);
       for (;;) {
         const line = requireToken(/([^\r\n]+)(?:\r?\n|$)/y)[1];
         if (line === "\\.") break;
+        countRow();
         dump[table].push(
           record(
             names,
@@ -120,6 +132,7 @@ export function parseSql(input: string): Dump {
       requireToken(/values\s*/iy);
       do {
         requireToken(/\(\s*/y);
+        countRow();
         const values: (string | null)[] = [];
         do {
           const literal = requireToken(

@@ -1,5 +1,5 @@
 import { Pool, PoolClient } from "pg";
-import { normalize } from "./import";
+import type { Dump } from "./import/sql";
 import { getQuestionsForMode } from "./questions";
 import type { Mode } from "./types";
 
@@ -89,13 +89,7 @@ export function journal(db: PoolClient, user: string) {
     }
     return result;
   }
-  async function restore(raw: string) {
-    let dump;
-    try {
-      dump = normalize(raw);
-    } catch {
-      throw new Failure(400, "Invalid archive. Import one owner at a time.");
-    }
+  async function restore(dump: Dump) {
     let inserted = 0,
       conflicts = 0;
     for (const table of names) {

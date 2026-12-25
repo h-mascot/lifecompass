@@ -49,3 +49,22 @@ test("current reflections override historical journeys", () => {
   );
   assert.equal(data.reflections[0].mode, "ok");
 });
+
+test("unclosed block comments reject under 50ms", () => {
+  const input = "/* ".repeat(30000);
+  const start = performance.now();
+  assert.throws(() => parseSql(input), /Unterminated block comment/);
+  const elapsed = performance.now() - start;
+  console.log("Block comment scan ms", elapsed);
+  assert.ok(elapsed < 50);
+});
+
+test("SQL row limit spans COPY and INSERT before normalization", () => {
+  const copy = "COPY profiles (id) FROM stdin;\n" + "1\n".repeat(25000);
+  assert.equal(parseSql(copy + "\\.").profiles.length, 25000);
+  assert.throws(() => parseSql(copy + "2\n\\."), /Too many archive rows/);
+  assert.throws(
+    () => parseSql(copy + "\\.\nINSERT INTO achievements (id) VALUES (1);"),
+    /Too many archive rows/,
+  );
+});

@@ -1,6 +1,24 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+
+const { sessionCookieName } = createRequire(import.meta.url)(
+  dirname(process.env.INSIGHTS_MODULE) + "/auth",
+);
+test("home and API share the production session cookie", () => {
+  assert.equal(
+    sessionCookieName("https://lifecompass.heraldlab.si"),
+    "__Host-lc_session",
+  );
+  assert.equal(sessionCookieName("http://localhost:3000"), "lc_session");
+  assert.equal(sessionCookieName("http://127.0.0.1"), "lc_session");
+  const home = readFileSync("src/app/page.tsx", "utf8");
+  assert.match(home, /import { sessionCookieName } from ["']@\/lib\/auth["']/);
+  assert.match(home, /cookies\(\)\.has\(sessionCookieName\(\)\)/);
+});
 
 const base = new URL(process.env.BASE_URL).origin;
 const request = (
@@ -587,7 +605,7 @@ test("production headers and streaming limits", async () => {
   ])
     assert.ok(policy.includes(directive), policy);
   const { cookie } = await signup();
-  assert.match(cookie, /^lc_session=/);
+  assert.ok(cookie.startsWith(sessionCookieName(base) + "="));
   for (const [action, size] of [
     ["login", 16384],
     ["save", 524288],
@@ -659,6 +677,18 @@ test("password upgrade, idle expiry, pruning and auth limits", async () => {
         .rowCount,
       1,
     );
+    const old =
+      "scrypt$16384$8$1$" +
+      salt +
+      "$" +
+      scryptSync(password, salt, 64).toString("hex");
+    await db.query("update users set password_hash=$2 where id=$1", [id, old]);
+    await success(await request("login", "", credentials));
+    assert.match(
+      (await db.query("select password_hash from users where id=$1", [id]))
+        .rows[0].password_hash,
+      format,
+    );
     const duplicate = await request("signup", "", credentials);
     assert.equal(duplicate.status, 400);
     assert.equal(duplicate.headers.get("set-cookie"), null);
@@ -679,4 +709,13 @@ test("password upgrade, idle expiry, pruning and auth limits", async () => {
   } finally {
     await db.end();
   }
+});
+
+test("invalid session is rejected before reading an oversized write", async () => {
+  const response = await request(
+    "save",
+    sessionCookieName(base) + "=dummy",
+    "x".repeat(524289),
+  );
+  assert.equal(response.status, 401);
 });

@@ -60,6 +60,6 @@ for i in {1..60}; do
   sleep 1
 done
 kill -0 "$server"
-node_modules/.bin/tsc --target es2022 --module commonjs --skipLibCheck --outDir "$root/unit" src/lib/insights.ts src/lib/import/index.ts
-INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs tests/import.mjs
+node_modules/.bin/tsc --target es2022 --module commonjs --skipLibCheck --outDir "$root/unit" src/lib/insights.ts src/lib/auth.ts src/lib/import/index.ts
+NODE_PATH="$PWD/node_modules" INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs tests/import.mjs
 node tests/browser.mjs

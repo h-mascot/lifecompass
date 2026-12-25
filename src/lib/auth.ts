@@ -6,15 +6,22 @@ export const random = () => randomBytes(32).toString("hex");
 export const digest = (s: string) =>
   createHash("sha256").update(s).digest("hex");
 const cost = { N: 65536, r: 8, p: 2 };
-const prefix = `scrypt$${cost.N}$${cost.r}$${cost.p}$`;
-function derive(password: string, salt: string, legacy = false) {
+export function sessionCookieName(origin = process.env.APP_ORIGIN || "") {
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/i.test(origin);
+  return !local &&
+    (process.env.NODE_ENV === "production" || origin.startsWith("https://"))
+    ? "__Host-lc_session"
+    : "lc_session";
+}
+export const currentPrefix = `scrypt$${cost.N}$${cost.r}$${cost.p}$`;
+function derive(password: string, salt: string, params = cost) {
   return new Promise<Buffer>((resolve, reject) =>
     scrypt(
       password,
       salt,
       64,
       {
-        ...(legacy ? { N: 16384, r: 8, p: 1 } : cost),
+        ...params,
         maxmem: 128 * 1024 * 1024,
       },
       (error, key) => (error ? reject(error) : resolve(key)),
@@ -23,19 +30,40 @@ function derive(password: string, salt: string, legacy = false) {
 }
 export async function hashPassword(password: string) {
   const salt = random();
-  return prefix + salt + "$" + (await derive(password, salt)).toString("hex");
+  return (
+    currentPrefix + salt + "$" + (await derive(password, salt)).toString("hex")
+  );
 }
 export async function verify(password: string, stored: string) {
-  const legacy = /^[a-f0-9]{64}:[a-f0-9]{128}$/.test(stored);
-  const [salt, hex] = legacy
-    ? stored.split(":")
-    : stored.slice(prefix.length).split("$");
-  const key = await derive(password, salt || random(), legacy);
-  return (
-    (legacy || stored === prefix + salt + "$" + hex) &&
-    /^[a-f0-9]{128}$/.test(hex) &&
-    timingSafeEqual(key, Buffer.from(hex, "hex"))
-  );
+  const legacy = /^([a-f0-9]{64}):([a-f0-9]{128})$/.exec(stored);
+  const versioned =
+    /^scrypt\$([1-9]\d{0,5})\$([1-9]\d?)\$([1-9]\d?)\$([a-f0-9]{64})\$([a-f0-9]{128})$/.exec(
+      stored,
+    );
+  if (!legacy && !versioned) {
+    await derive(password, random());
+    return false;
+  }
+  const { N, r, p } = versioned
+    ? {
+        N: Number(versioned[1]),
+        r: Number(versioned[2]),
+        p: Number(versioned[3]),
+      }
+    : { N: 16384, r: 8, p: 1 };
+  if (
+    N < 2 ||
+    (N & (N - 1)) !== 0 ||
+    N > 65536 ||
+    r > 8 ||
+    p > 4 ||
+    N * r * p > 1048576 ||
+    (r === 1 && N >= 65536)
+  )
+    return false;
+  const [salt, hex] = (legacy ?? versioned)!.slice(-2);
+  const key = await derive(password, salt, { N, r, p });
+  return timingSafeEqual(key, Buffer.from(hex, "hex"));
 }
 
 export async function transaction<T>(

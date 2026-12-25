@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { isIP } from "node:net";
 import {
   allow,
+  currentPrefix,
+  sessionCookieName,
   limit,
   prune,
   hashPassword,
@@ -10,6 +12,7 @@ import {
   random,
   digest,
 } from "@/lib/auth";
+import { normalize } from "@/lib/import";
 import { readBody } from "@/lib/body";
 import { Failure, pool, journal } from "@/lib/database";
 import { markdown } from "@/lib/export";
@@ -17,16 +20,10 @@ import type { Journal } from "@/lib/journal";
 import type { PoolClient } from "pg";
 
 export const dynamic = "force-dynamic";
-const cookie =
-  process.env.NODE_ENV === "production" &&
-  !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(
-    process.env.APP_ORIGIN || "",
-  )
-    ? "__Host-lc_session"
-    : "lc_session";
+const cookie = sessionCookieName();
 const cookieOptions = {
   httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
+  secure: process.env.NODE_ENV === "production" || cookie.startsWith("__Host-"),
   sameSite: "lax" as const,
   path: "/",
 };
@@ -150,7 +147,7 @@ async function login(
   ).rows[0];
   if (!(await verify(password, account?.password_hash ?? "")) || !account)
     throw new Failure(401, "Check your sign-in details");
-  const upgraded = account.password_hash.includes(":")
+  const upgraded = !account.password_hash.startsWith(currentPrefix)
     ? await hashPassword(password)
     : null;
   return transaction(async (db) => {
@@ -222,7 +219,6 @@ async function handle(
       response.cookies.set(cookie, "", { ...cookieOptions, maxAge: 0 });
       return response;
     }
-    if (action === "import") return json(await api.restore(raw));
     if (["save", "upgrade", "reflections"].includes(action))
       return json(await api.write(action, JSON.parse(raw)));
   } else if (req.method === "DELETE" && action === "reflections")
@@ -242,9 +238,9 @@ async function route(
       req.method === "POST" &&
       ["signup", "login", "magic", "consume"].includes(action);
     if (!auth && !token) throw new Failure(401, "Sign in to continue");
-    const raw = await readBody(req, action);
     const hash = digest(token || "");
-    if (auth) return await login(action, req, hash, raw);
+    if (auth)
+      return await login(action, req, hash, await readBody(req, action));
     const uid = (
       await pool().query(
         `update sessions set last_seen_at=now() where token_hash=$1 and expires_at>now() and last_seen_at>now()-interval '7 days' returning user_id`,
@@ -252,6 +248,16 @@ async function route(
       )
     ).rows[0]?.user_id;
     if (!uid) throw new Failure(401, "Sign in to continue");
+    const raw = await readBody(req, action);
+    if (req.method === "POST" && action === "import") {
+      let dump;
+      try {
+        dump = normalize(raw);
+      } catch {
+        throw new Failure(400, "Invalid archive. Import one owner at a time.");
+      }
+      return json(await transaction((db) => journal(db, uid).restore(dump)));
+    }
     return await transaction(
       (db) => handle(db, req, action, uid, hash, raw),
       req.method === "GET",

@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { parseSql, tables, type Dump, type Row, type Table } from "./sql";
+import {
+  maxRows,
+  parseSql,
+  tables,
+  type Dump,
+  type Row,
+  type Table,
+} from "./sql";
 
 function row(value: unknown): Row {
   if (value === null || typeof value !== "object" || Array.isArray(value))
@@ -126,7 +133,7 @@ export function normalize(input: string): Dump {
   const owners = new Set<string>();
   let count = 0;
   function clean(value: unknown, profile = false) {
-    if (++count > 25000) throw Error("Too many archive rows");
+    if (++count > maxRows) throw Error("Too many archive rows");
     const source = row(value);
     for (const owner of [
       source.user_id,
