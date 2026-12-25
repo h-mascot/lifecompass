@@ -12,7 +12,9 @@ params=dict(host=db.hostname,port=str(db.port or 5432),user=db.username,password
 for key,value in params.items():
     if value is not None: os.environ["PG"+key.upper()]=url.unquote(value)
 for key,value in url.parse_qsl(db.query):
-    if key in ("sslmode","sslcert","sslkey","sslrootcert","channel_binding","connect_timeout"):
+    if key == "channel_binding":
+        os.environ["PGCHANNELBINDING"]=value
+    elif key in ("sslmode","sslcert","sslkey","sslrootcert","connect_timeout"):
         os.environ["PG"+key.upper()]=value
 os.execvp("pg_dump",["pg_dump","--format=custom"])
 PYTHON

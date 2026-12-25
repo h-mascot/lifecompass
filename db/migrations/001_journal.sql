@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS responses (
  user_id uuid NOT NULL, id text NOT NULL DEFAULT gen_random_uuid()::text,
  reflection_id text NOT NULL, question_id text NOT NULL, value jsonb NOT NULL,
  created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), extra jsonb NOT NULL DEFAULT '{}',
- search_vector tsvector GENERATED ALWAYS AS (to_tsvector('simple',value::text)) STORED,
+ search_vector tsvector GENERATED ALWAYS AS (jsonb_to_tsvector('simple', value, '["string", "numeric"]')) STORED,
  PRIMARY KEY(user_id,reflection_id,question_id),
  FOREIGN KEY(user_id,reflection_id) REFERENCES reflections ON DELETE CASCADE
 );

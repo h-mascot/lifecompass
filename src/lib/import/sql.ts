@@ -11,19 +11,25 @@ export const tables = Object.keys(columns) as Table[];
 export type Row = Record<string, unknown>;
 export type Dump = Record<Table, Row[]>;
 
-function decode(s: string) {
-  return s.replace(/\\([0-7]{1,3}|x[\da-fA-F]{1,2}|.)/gs, (_, key: string) => {
-    if (/^[0-7]/.test(key)) return String.fromCharCode(parseInt(key, 8));
-    if (/^x./.test(key)) return String.fromCharCode(parseInt(key.slice(1), 16));
-    return (
-      (
-        { n: "\n", r: "\r", t: "\t", v: "\v", b: "\b", f: "\f" } as Record<
-          string,
-          string
-        >
-      )[key] ?? key
-    );
-  });
+function decode(s: string, unicode = false) {
+  return s.replace(
+    /\\(u[\da-fA-F]{4}|U[\da-fA-F]{8}|[0-7]{1,3}|x[\da-fA-F]{1,2}|.)/gs,
+    (_, key: string) => {
+      if (unicode && /^[uU]./.test(key))
+        return String.fromCodePoint(parseInt(key.slice(1), 16));
+      if (/^[0-7]/.test(key)) return String.fromCharCode(parseInt(key, 8));
+      if (/^x./.test(key))
+        return String.fromCharCode(parseInt(key.slice(1), 16));
+      return (
+        (
+          { n: "\n", r: "\r", t: "\t", v: "\v", b: "\b", f: "\f" } as Record<
+            string,
+            string
+          >
+        )[key] ?? key
+      );
+    },
+  );
 }
 function record(names: string[], values: (string | null)[]): Row {
   if (values.length !== names.length) throw Error("Wrong field count");
@@ -58,7 +64,7 @@ export function parseSql(input: string): Dump {
   // Full pg_dump files include functions such as handle_new_user, whose
   // bodies also contain INSERT statements. Skip those bodies and comments.
   const header =
-    /--[^\n]*|\/\*[\s\S]*?\*\/|\$(\w*)\$[\s\S]*?\$\1\$|\b(INSERT\s+INTO|COPY)\s+(?:(?:"public"|public)\s*\.\s*)?"?(profiles|reflections|responses|achievements)\b"?\s*(?:\(([^)]*)\)\s*)?/gi;
+    /--[^\n]*|\/\*[\s\S]*?\*\/|"(?:""|[^"])*"|\bE'(?:''|\\[\s\S]|[^'\\])*'|'(?:''|[^'])*'|(?<![\w$\x80-\uFFFF])(\$(?:[A-Za-z_]\w*)?\$)|\b(INSERT\s+INTO|COPY)\s+(?:(?:"public"|public)\s*\.\s*)?"?(profiles|reflections|responses|achievements)\b"?\s*(?:\(([^)]*)\)\s*)?|\bCOPY\s+[^;\n]+?\s+FROM\s+stdin\s*;[^\n]*\n/gi;
   let pos = 0;
   function take(re: RegExp) {
     re.lastIndex = pos;
@@ -73,7 +79,21 @@ export function parseSql(input: string): Dump {
   }
   let match;
   while ((match = header.exec(input))) {
-    if (!match[2]) continue;
+    if (match[1]) {
+      const end = input.indexOf(match[1], header.lastIndex);
+      if (end < 0) throw Error("Unterminated dollar quote");
+      header.lastIndex = end + match[1].length;
+      continue;
+    }
+    if (!match[2]) {
+      if (/^COPY/i.test(match[0])) {
+        const terminator = /^\\\.\r?$/gm;
+        terminator.lastIndex = header.lastIndex;
+        if (!terminator.exec(input)) throw Error("Unterminated COPY block");
+        header.lastIndex = terminator.lastIndex;
+      }
+      continue;
+    }
     pos = header.lastIndex;
     const table = match[3].toLowerCase() as Table;
     const names = match[4]
@@ -103,11 +123,11 @@ export function parseSql(input: string): Dump {
         const values: (string | null)[] = [];
         do {
           const literal = requireToken(
-            /(?:E'((?:''|\\[\s\S]|[^'\\])*)'|'((?:''|[^'])*)'|(null|true|false|[+-]?\d+))\s*(?:::\s*[\w."]+\s*)?/iy,
+            /(?:E'((?:''|\\[\s\S]|[^'\\])*)'|'((?:''|[^'])*)'|(null|true|false|[+-]?\d+))\s*(?:::\s*[\w."]+(?:\s+(?:(?:with|without)\s+time\s+zone|varying|precision))?\s*)?/iy,
           );
           values.push(
             literal[1] !== undefined
-              ? decode(literal[1].replace(/''/g, "'"))
+              ? decode(literal[1].replace(/''/g, "'"), true)
               : literal[2] !== undefined
                 ? literal[2].replace(/''/g, "'")
                 : /^null$/i.test(literal[3])

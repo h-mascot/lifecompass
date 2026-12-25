@@ -28,7 +28,18 @@ for pass in 1 2; do
     psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "$migration"
   done
 done
-scripts/backup-to-glacier.sh --dry-run
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/search-upgrade.sql
+cat > "$root/pg_dump" <<'SH'
+#!/usr/bin/env bash
+set -eu
+[[ $PGCHANNELBINDING == require && $PGCONNECT_TIMEOUT == 5 ]]
+unset PGCHANNELBINDING
+exec "$REAL_PG_DUMP" "$@"
+SH
+chmod +x "$root/pg_dump"
+REAL_PG_DUMP="$(command -v pg_dump)" PATH="$root:$PATH" \
+  DATABASE_URL="$DATABASE_URL?channel_binding=require&connect_timeout=5" \
+  PGCHANNELBINDING='' PGCONNECT_TIMEOUT='' scripts/backup-to-glacier.sh --dry-run
 npm run lint
 npm run build
 python3 -c 'import os; os.setsid(); os.execvp("npm",["npm","run","start","--","-H","127.0.0.1","-p","35198"])' &

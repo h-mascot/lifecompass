@@ -138,7 +138,8 @@ export function normalize(input: string): Dump {
     if (!r.reflection_id || !r.question_id || !("value" in r))
       throw Error("Incomplete response");
     const key = stableId("answer", r.reflection_id, r.question_id);
-    answers.set(key, { id: key, ...answers.get(key), ...r });
+    const previous = answers.get(key);
+    answers.set(key, { ...previous, ...r, id: r.id ?? previous?.id ?? key });
   }
   for (const source of data.reflections) {
     const r = clean(source);
@@ -153,7 +154,13 @@ export function normalize(input: string): Dump {
     );
     const nested = r.responses;
     delete r.responses;
-    entries.set(id, { period: "year_end", ...entries.get(id), ...r, id });
+    const previous = entries.get(id);
+    entries.set(id, {
+      ...previous,
+      ...r,
+      id,
+      period: r.period ?? previous?.period ?? "year_end",
+    });
     if (Array.isArray(nested)) {
       for (const a of nested) answer({ ...row(a), reflection_id: id });
     } else if (nested) {
@@ -170,7 +177,7 @@ export function normalize(input: string): Dump {
   const achievements = data.achievements.map((source) => {
     const r = clean(source);
     if (!r.type) throw Error("Missing achievement type");
-    return { id: stableId("achievement", r.type), ...r };
+    return { ...r, id: r.id ?? stableId("achievement", r.type) };
   });
   return {
     profiles,

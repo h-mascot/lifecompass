@@ -471,3 +471,76 @@ test("upgrade applies draft to successor only and blank structured answers do no
   assert.equal(last.progress, 0);
   assert.equal(last.upgraded_from, next.id);
 });
+
+test("full Supabase dump isolates unrelated data and decodes typed literals", async () => {
+  const data = fixture();
+  const { profiles, reflections, ...rest } = data;
+  const input =
+    String.raw`
+CREATE TABLE audit$old$archive (id integer);
+CREATE TABLE public."owner's ""notes"" $$" (id integer);
+COPY auth.users (encrypted_password) FROM stdin;
+$2a$10$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0
+\.
+COPY auth.audit_log_entries (payload) FROM stdin;
+{"message":"INSERT INTO profiles VALUES (1); /* $$"}
+\.
+COPY storage.objects (name) FROM stdin;
+it's /* a file
+\.
+INSERT INTO auth.audit_log_entries VALUES ('it''s /* $$', E'can\'t INSERT INTO profiles');
+` +
+    sql({ profiles, reflections }, false)
+      .replace(
+        "'Ana O''Brien'",
+        String.raw`E'Caf\u00e9 \U0001F600'::character varying`,
+      )
+      .replace("'2020-03-04T03:02:01.123Z'", "$&::timestamp with time zone")
+      .replace(", 34,", ", 34::double precision,") +
+    sql(rest, true) +
+    "COPY auth.users (encrypted_password) FROM stdin;\n$2a$10$anotherhash\n\\.\n";
+  profiles[0].full_name = "Café 😀";
+  const { cookie } = await signup();
+  await success(await request("import", cookie, input));
+  checkFields(data, await read(cookie), false);
+});
+
+test("explicit JSON nulls use stable defaults on replay", async () => {
+  const data = fixture();
+  const entry = data.reflections[2];
+  entry.period = null;
+  const answer = data.responses.find((r) => r.reflection_id === entry.id);
+  answer.id = data.achievements[0].id = null;
+  const { cookie } = await signup();
+  await success(await request("import", cookie, data));
+  const snapshot = await read(cookie);
+  assert.equal(
+    snapshot.reflections.find((r) => r.id === entry.id).period,
+    "year_end",
+  );
+  assert.ok(
+    snapshot.responses.find(
+      (r) =>
+        r.reflection_id === entry.id && r.question_id === answer.question_id,
+    ).id,
+  );
+  assert.ok(snapshot.achievements[0].id);
+  await success(await request("import", cookie, data));
+  assert.deepEqual(await read(cookie), snapshot);
+});
+
+test("search finds textarea words after newline, tab and carriage return", async () => {
+  const data = fixture();
+  data.responses[0].value = "first\nO'Brien\tmoonstone\rriverbend";
+  const { cookie } = await signup();
+  await success(await request("import", cookie, data));
+  for (const word of ["O'Brien", "moonstone", "riverbend"]) {
+    const hits = await read(
+      cookie,
+      "search?q=" +
+        encodeURIComponent(word) +
+        "&year=2021&period=q1&mode=quick",
+    );
+    assert.equal(hits.length, 1, word);
+  }
+});
