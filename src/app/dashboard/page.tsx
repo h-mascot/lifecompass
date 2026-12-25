@@ -1,320 +1,331 @@
-'use client';
-
-import { useState, useMemo } from 'react';
-import { motion } from 'framer-motion';
-import { useRouter } from 'next/navigation';
-import { StarField } from '@/components/effects/StarField';
-import { ReflectionCard } from '@/components/dashboard/ReflectionCard';
-import { ModeUpgradeModal } from '@/components/modals/ModeUpgradeModal';
-import { useCompassStore } from '@/lib/store';
-import { useAuth } from '@/components/auth/AuthProvider';
-import { Reflection, Mode, PERIOD_INFO, ReflectionPeriod } from '@/lib/types';
-
-export default function DashboardPage() {
-  const router = useRouter();
-  const { user: authUser, signOut } = useAuth();
-  const {
-    reflections,
-    currentReflection,
-    responses,
-    getProgress,
-    loadReflection,
-    upgradeMode,
-    canUpgrade,
-    isGuest,
-    user: storeUser,
-  } = useCompassStore();
-
-  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
-  const [selectedReflection, setSelectedReflection] = useState<Reflection | null>(null);
-
-  const currentYear = new Date().getFullYear();
-
-  // Include the active in-progress journey, which is stored separately until completion.
-  const visibleReflections = useMemo(() => {
-    if (!currentReflection || currentReflection.completed) return reflections;
-    if (reflections.some((r) => r.id === currentReflection.id)) return reflections;
-    return [
-      ...reflections,
-      {
-        ...currentReflection,
-        responses,
-        progress: getProgress(),
-      },
-    ];
-  }, [reflections, currentReflection, responses, getProgress]);
-
-  // Group reflections by year
-  const reflectionsByYear = useMemo(() => {
-    const grouped: Record<number, Reflection[]> = {};
-    visibleReflections.forEach((r) => {
-      if (!grouped[r.year]) grouped[r.year] = [];
-      grouped[r.year].push(r);
-    });
-    return grouped;
-  }, [visibleReflections]);
-
-  // Current year reflections
-  const currentYearReflections = reflectionsByYear[currentYear] || [];
-
-  // Past years (sorted descending)
-  const pastYears = Object.keys(reflectionsByYear)
-    .map(Number)
-    .filter((y) => y < currentYear)
-    .sort((a, b) => b - a);
-
-  const handleView = (reflection: Reflection) => {
-    loadReflection(reflection.id);
-    router.push('/compass');
-  };
-
-  const handleContinue = (reflection: Reflection) => {
-    loadReflection(reflection.id);
-    router.push('/compass');
-  };
-
-  const handleUpgradeClick = (reflection: Reflection) => {
-    setSelectedReflection(reflection);
-    setUpgradeModalOpen(true);
-  };
-
-  const handleUpgrade = (toMode: Mode) => {
-    if (selectedReflection) {
-      upgradeMode(selectedReflection.id, toMode);
-      setUpgradeModalOpen(false);
-      router.push('/compass');
+"use client";
+import { useEffect, useState } from "react";
+import { api } from "@/lib/client";
+import { display, entries, Answer, Journal } from "@/lib/journal";
+import { MODE_INFO, PERIOD_INFO } from "@/lib/types";
+import { QUESTIONS } from "@/lib/questions";
+import Editor from "@/components/Editor";
+import Insights from "@/components/Insights";
+function highlight(value: string, q: string) {
+  const terms = q.match(/[\p{L}\p{N}]+/gu);
+  return terms
+    ? value
+        .split(new RegExp("(" + terms.join("|") + ")", "ig"))
+        .map((t, i) => (i % 2 ? <mark key={i}>{t}</mark> : t))
+    : value;
+}
+const tabs = ["Timeline", "Insights", "Search", "Import", "Print"];
+export default function Dashboard() {
+  const [data, set] = useState<Journal>(),
+    [tab, view] = useState("Timeline"),
+    [id, select] = useState(""),
+    [focus, point] = useState(""),
+    [msg, say] = useState(""),
+    [busy, lock] = useState(false);
+  const [draft, updateDraft] = useState<Record<string, unknown>>({});
+  const dirty = Object.keys(draft).length > 0;
+  function edit(key: string, value: unknown) {
+    updateDraft((old) => ({ ...old, [key]: value }));
+    say("Unsaved changes");
+  }
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  async function leave(t: string) {
+    if (dirty && !(await submit("save", { id, answers: draft }))) return;
+    if (t === "logout") await submit("logout", {});
+    else go(t);
+  }
+  const [hits, results] = useState<Answer[]>(),
+    [q, term] = useState("");
+  useEffect(() => {
+    api("journal")
+      .then(set)
+      .catch((e) => say(String(e)));
+  }, []);
+  useEffect(() => {
+    if (tab === "Write" && focus)
+      document.getElementById("q-" + focus)?.scrollIntoView();
+  }, [focus, tab, id]);
+  function go(t: string) {
+    view(t);
+    say("");
+    window.scrollTo(0, 0);
+  }
+  function open(key: string, question = "") {
+    select(key);
+    point(question);
+    go("Write");
+  }
+  async function submit(action: string, body: object | string) {
+    lock(true);
+    say("");
+    try {
+      const result = await api(action, body);
+      if (action === "logout") {
+        location.replace("/auth");
+        return;
+      }
+      set(await api("journal"));
+      results(undefined);
+      updateDraft({});
+      if (action === "import")
+        say(
+          result.inserted +
+            " inserted · " +
+            result.conflicts +
+            " conflicts merged",
+        );
+      else if (action === "save") say("Saved");
+      else open(result.id);
+      return true;
+    } catch (e) {
+      say(String(e));
+    } finally {
+      lock(false);
     }
-  };
-
-  const handleStartNew = (period: ReflectionPeriod) => {
-    router.push(`/?period=${period}`);
-  };
-
-  const handleExport = (reflection: Reflection) => {
-    loadReflection(reflection.id);
-    router.push('/compass?export=true');
-  };
-
-  // Check what periods are available for current year
-  const getAvailablePeriods = (): ReflectionPeriod[] => {
-    const usedPeriods = currentYearReflections.map((r) => r.period);
-    const allPeriods: ReflectionPeriod[] = ['q1', 'mid_year', 'year_end'];
-    return allPeriods.filter((p) => !usedPeriods.includes(p));
-  };
-
-  const availablePeriods = getAvailablePeriods();
-
+  }
+  if (!data) return <p role="status">{msg || "Opening your journal…"}</p>;
+  const all = entries(data);
+  const previous = new Set(all.map((r) => r.upgraded_from));
+  const rows = all.filter((r) => !previous.has(r.id));
+  const entry = all.find((r) => r.id === id);
+  const years = Array.from(new Set(all.map((r) => r.year))).reverse();
+  const filters = (
+    <>
+      <select
+        name="period"
+        aria-label="Period"
+        defaultValue={tab === "Search" ? "" : "year_end"}
+      >
+        {tab === "Search" && <option value="">Every period</option>}
+        {Object.entries(PERIOD_INFO).map(([key, p]) => (
+          <option key={key} value={key}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <select name="mode" aria-label="Mode">
+        {tab === "Search" && <option value="">Every mode</option>}
+        {Object.entries(MODE_INFO).map(([key, p]) => (
+          <option key={key} value={key}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+    </>
+  );
   return (
-    <main className="min-h-screen relative overflow-hidden">
-      <StarField />
-
-      {/* Header */}
-      <header className="fixed top-0 left-0 right-0 z-50 bg-[var(--bg)]/80 backdrop-blur-sm border-b border-[var(--border)]">
-        <div className="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
+    <>
+      <nav className="row no-print">
+        {tabs.map((t) => (
           <button
-            onClick={() => router.push('/')}
-            className="font-display text-xl gradient-text"
+            key={t}
+            aria-pressed={tab === t}
+            disabled={busy}
+            onClick={() => leave(t)}
           >
-            LifeCompass
+            {t}
           </button>
-          <div className="flex items-center gap-4">
-            {authUser ? (
-              <div className="flex items-center gap-3">
-                <span className="text-sm text-[var(--text-muted)]">{authUser.email}</span>
-                <button
-                  onClick={() => signOut()}
-                  className="text-sm text-[var(--text-muted)] hover:text-[var(--accent)]"
-                >
-                  Sign out
-                </button>
-              </div>
-            ) : (
-              <button
-                onClick={() => router.push('/auth')}
-                className="btn btn-secondary text-sm"
-              >
-                Sign in to sync
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {/* Main content */}
-      <div className="relative z-10 pt-24 pb-12 px-4">
-        <div className="max-w-4xl mx-auto">
-          {/* Welcome */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mb-8"
+        ))}
+        <button disabled={busy} onClick={() => leave("logout")}>
+          Sign out
+        </button>
+      </nav>
+      <p className="status" role="status">
+        {msg}
+      </p>
+      {tab === "Timeline" && (
+        <>
+          <small>PERSONAL ARCHIVE · {years.length} YEARS</small>
+          <h1>Your timeline</h1>
+          <form
+            className="row panel"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit(
+                "reflections",
+                Object.fromEntries(new FormData(e.currentTarget)),
+              );
+            }}
           >
-            <h1 className="font-display text-3xl md:text-4xl mb-2">
-              {authUser ? `Welcome back${storeUser?.fullName ? `, ${storeUser.fullName}` : ''}!` : 'Your Reflections'}
-            </h1>
-            <p className="text-[var(--text-muted)]">
-              {visibleReflections.length === 0
-                ? "You haven't started any reflections yet."
-                : `You have ${visibleReflections.length} reflection${visibleReflections.length > 1 ? 's' : ''}.`}
-            </p>
-          </motion.div>
-
-          {/* Guest warning */}
-          {isGuest && (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mb-6 p-4 rounded-xl bg-yellow-500/10 border border-yellow-500/20"
-            >
-              <div className="flex items-start gap-3">
-                <span className="text-xl">⚠️</span>
-                <div>
-                  <p className="text-sm text-yellow-300 mb-2">
-                    Your reflections are saved locally on this device only.
-                  </p>
-                  <button
-                    onClick={() => router.push('/auth')}
-                    className="text-sm text-[var(--accent)] hover:underline"
-                  >
-                    Sign in to sync across devices →
-                  </button>
-                </div>
-              </div>
-            </motion.div>
+            <input
+              name="year"
+              aria-label="Year"
+              type="number"
+              min="1"
+              required
+              defaultValue={new Date().getFullYear()}
+            />
+            {filters}
+            <button className="primary" disabled={busy}>
+              Start reflection
+            </button>
+          </form>
+          {!years.length && (
+            <p>Choose a year to begin or import an existing journal.</p>
           )}
-
-          {/* Current Year Section */}
-          <motion.section
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="mb-8"
-          >
-            <h2 className="font-display text-xl mb-4 flex items-center gap-2">
-              <span>{currentYear}</span>
-              <span className="text-[var(--accent)]">Current Year</span>
-            </h2>
-
-            {currentYearReflections.length > 0 ? (
-              <div className="grid gap-4 md:grid-cols-2">
-                {currentYearReflections.map((reflection) => {
-                  const upgradeInfo = canUpgrade(reflection);
-                  return (
-                    <ReflectionCard
-                      key={reflection.id}
-                      reflection={reflection}
-                      onView={() => handleView(reflection)}
-                      onContinue={() => handleContinue(reflection)}
-                      onUpgrade={() => handleUpgradeClick(reflection)}
-                      onExport={() => handleExport(reflection)}
-                      canUpgrade={upgradeInfo.canUpgrade && reflection.completed}
-                    />
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="glass rounded-2xl p-6 text-center">
-                <p className="text-[var(--text-muted)] mb-4">
-                  No reflections for {currentYear} yet.
-                </p>
-                <button
-                  onClick={() => router.push('/')}
-                  className="btn btn-primary"
-                >
-                  Start Your Reflection
-                </button>
-              </div>
-            )}
-
-            {/* Start new period */}
-            {availablePeriods.length > 0 && currentYearReflections.length > 0 && (
-              <div className="mt-4 p-4 rounded-xl glass">
-                <p className="text-sm text-[var(--text-muted)] mb-3">Start another reflection:</p>
-                <div className="flex flex-wrap gap-2">
-                  {availablePeriods.map((period) => (
+          {years.map((y) => (
+            <section key={y} className="year">
+              <h2>{y}</h2>
+              <div>
+                {all
+                  .filter((r) => r.year === y)
+                  .reverse()
+                  .map((r) => (
                     <button
-                      key={period}
-                      onClick={() => handleStartNew(period)}
-                      className="btn btn-secondary text-sm"
+                      className="entry"
+                      key={r.id}
+                      onClick={() => open(r.id)}
                     >
-                      {PERIOD_INFO[period].name}
+                      <strong>
+                        {r.period_label || PERIOD_INFO[r.period].name}
+                      </strong>{" "}
+                      · {r.mode} ·{" "}
+                      {previous.has(r.id)
+                        ? "Earlier version"
+                        : r.completed
+                          ? "Complete"
+                          : r.progress + "%"}
+                      <em>{display(r.answers.word_of_year)}</em>
                     </button>
                   ))}
-                </div>
               </div>
-            )}
-          </motion.section>
-
-          {/* Past Years */}
-          {pastYears.length > 0 && (
-            <motion.section
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
-            >
-              <h2 className="font-display text-xl mb-4">Past Reflections</h2>
-              <div className="space-y-6">
-                {pastYears.map((year) => (
-                  <div key={year}>
-                    <h3 className="text-sm text-[var(--text-muted)] mb-3">{year}</h3>
-                    <div className="grid gap-4 md:grid-cols-2">
-                      {reflectionsByYear[year].map((reflection) => {
-                        const upgradeInfo = canUpgrade(reflection);
-                        return (
-                          <ReflectionCard
-                            key={reflection.id}
-                            reflection={reflection}
-                            onView={() => handleView(reflection)}
-                            onContinue={() => handleContinue(reflection)}
-                            onUpgrade={() => handleUpgradeClick(reflection)}
-                            onExport={() => handleExport(reflection)}
-                            canUpgrade={upgradeInfo.canUpgrade && reflection.completed}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </motion.section>
-          )}
-
-          {/* Empty state */}
-          {visibleReflections.length === 0 && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: 0.2 }}
-              className="text-center py-12"
-            >
-              <div className="w-24 h-24 mx-auto mb-6 rounded-full bg-[var(--accent)]/20 flex items-center justify-center">
-                <span className="text-5xl">🧭</span>
-              </div>
-              <h2 className="font-display text-2xl mb-4">Begin Your Journey</h2>
-              <p className="text-[var(--text-muted)] mb-6 max-w-md mx-auto">
-                Take time to reflect on your year and set intentions for the future.
-              </p>
-              <button
-                onClick={() => router.push('/')}
-                className="btn btn-primary text-lg px-8 py-4"
-              >
-                Start Your First Reflection
-              </button>
-            </motion.div>
-          )}
-        </div>
-      </div>
-
-      {/* Mode Upgrade Modal */}
-      {selectedReflection && (
-        <ModeUpgradeModal
-          isOpen={upgradeModalOpen}
-          onClose={() => setUpgradeModalOpen(false)}
-          sourceReflection={selectedReflection}
-          availableModes={canUpgrade(selectedReflection).availableModes}
-          onUpgrade={handleUpgrade}
+            </section>
+          ))}
+          <div className="row">
+            <a href="/api/export" download>
+              Export JSON
+            </a>
+            <a href="/api/export?format=md" download>
+              Export Markdown
+            </a>
+          </div>
+          {data.achievements.map((a) => (
+            <p key={a.type}>✧ {a.type.replaceAll("_", " ")}</p>
+          ))}
+        </>
+      )}
+      {tab === "Write" && entry && (
+        <Editor
+          key={id}
+          {...{ entry, rows, focus, submit, busy, draft, edit }}
         />
       )}
-    </main>
+      {tab === "Insights" &&
+        (rows.length ? (
+          <Insights rows={rows} open={open} />
+        ) : (
+          <p>Write a reflection to see your annual report.</p>
+        ))}
+      {tab === "Search" && (
+        <>
+          <h1>Find a memory</h1>
+          <form
+            className="panel row"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const params = new URLSearchParams(
+                new FormData(e.currentTarget) as unknown as Record<
+                  string,
+                  string
+                >,
+              );
+              try {
+                lock(true);
+                results(await api("search?" + params));
+                term(params.get("q")!);
+              } catch (err) {
+                say(String(err));
+              } finally {
+                lock(false);
+              }
+            }}
+          >
+            <input name="q" placeholder="Search answers" required />
+            <select aria-label="Year" name="year">
+              <option value="">Every year</option>
+              {years.map((y) => (
+                <option key={y}>{y}</option>
+              ))}
+            </select>
+            {filters}
+            <button disabled={busy} className="primary">
+              Find
+            </button>
+          </form>
+          {hits?.length === 0 && <p>No matching answers</p>}
+          {hits?.map((a, i) => (
+            <button
+              key={i}
+              className="entry"
+              onClick={() => open(a.reflection_id, a.question_id)}
+            >
+              {all.find((r) => r.id === a.reflection_id)?.year} ·{" "}
+              {a.question_id}
+              <p>{highlight(display(a.value), q)}</p>
+            </button>
+          ))}
+        </>
+      )}
+      {tab === "Import" && (
+        <section className="panel">
+          <h1>Bring your journal</h1>
+          <p>
+            Import a single account from SQL, JSON or this browser. Matching
+            records will be updated. Export a copy first.
+          </p>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const file = new FormData(e.currentTarget).get("archive") as File;
+              await submit("import", await file.text());
+            }}
+          >
+            <input type="file" name="archive" required />
+            <button className="primary" disabled={busy}>
+              Import file
+            </button>
+          </form>
+          <button
+            disabled={busy}
+            onClick={() => {
+              const raw = localStorage.getItem("lifecompass-storage");
+              if (raw) submit("import", raw);
+              else say("No local journal found");
+            }}
+          >
+            Import browser data
+          </button>
+        </section>
+      )}
+      {tab === "Print" && (
+        <>
+          <button className="primary no-print" onClick={() => window.print()}>
+            Print / Save PDF
+          </button>
+          {all.map((r) => (
+            <article key={r.id}>
+              <h2>
+                {r.year} · {r.period_label || PERIOD_INFO[r.period].name} ·{" "}
+                {r.mode}
+              </h2>
+              {Object.entries(r.answers).map(([k, v]) => (
+                <section key={k}>
+                  <h3>{QUESTIONS.find((q) => q.id === k)?.title || k}</h3>
+                  <p>{display(v)}</p>
+                </section>
+              ))}
+            </article>
+          ))}
+        </>
+      )}
+    </>
   );
 }

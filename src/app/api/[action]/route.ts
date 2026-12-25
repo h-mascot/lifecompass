@@ -1,0 +1,278 @@
+import { NextRequest, NextResponse } from "next/server";
+import { isIP } from "node:net";
+import {
+  allow,
+  currentPrefix,
+  sessionCookieName,
+  limit,
+  prune,
+  hashPassword,
+  verify,
+  transaction,
+  random,
+  digest,
+} from "@/lib/auth";
+import { normalize } from "@/lib/import";
+import { readBody } from "@/lib/body";
+import { Failure, pool, journal } from "@/lib/database";
+import { markdown } from "@/lib/export";
+import type { Journal } from "@/lib/journal";
+import type { PoolClient } from "pg";
+
+export const dynamic = "force-dynamic";
+const cookie = sessionCookieName();
+const cookieOptions = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production" || cookie.startsWith("__Host-"),
+  sameSite: "lax" as const,
+  path: "/",
+};
+const origin = () =>
+  process.env.APP_ORIGIN ||
+  (process.env.NODE_ENV === "production"
+    ? "https://lifecompass.heraldlab.si"
+    : "http://localhost:3000");
+const json = (v: unknown, status = 200) =>
+  NextResponse.json(v, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+async function login(
+  action: string,
+  req: NextRequest,
+  old: string,
+  raw: string,
+) {
+  const ip = req.headers.get("x-real-ip") || "";
+  await limit(action + ":ip:" + (isIP(ip) ? ip : "shared"), 40);
+  const body = JSON.parse(raw);
+  await prune();
+  if (action === "consume") {
+    const hash = digest(String(body.token));
+    const email = (
+      await pool().query(
+        "select email from users join magic_link_tokens on users.id=user_id where token_hash=$1",
+        [hash],
+      )
+    ).rows[0]?.email;
+    if (email) await limit("consume:email:" + email, 5);
+    return transaction(async (db) => {
+      const uid = (
+        await db.query(
+          "delete from magic_link_tokens where token_hash=$1 and expires_at>now() returning user_id",
+          [hash],
+        )
+      ).rows[0]?.user_id;
+      if (!uid) throw new Failure(401, "Invalid or expired link");
+      return session(db, uid, old);
+    });
+  }
+  const email = String(body.email || "")
+    .trim()
+    .toLowerCase();
+  if (email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+    throw new Failure(400, "Check your email address");
+  await limit(action + ":email:" + email, 5);
+  if (action === "magic") {
+    const key = process.env.RESEND_API_KEY,
+      from = process.env.MAIL_FROM;
+    if (!key || !from)
+      return json({
+        message: "Email delivery is unavailable. Use your password.",
+      });
+    const token = random();
+    if (await allow("cooldown:" + email, 1, 60)) {
+      // pool.query resolves after the implicit transaction commits and releases its client.
+      const result = await pool().query(
+        `insert into magic_link_tokens(user_id,token_hash,expires_at)
+ select id,$2,now()+interval '15 minutes' from users where email=$1
+ on conflict(user_id) do update set token_hash=excluded.token_hash,expires_at=excluded.expires_at`,
+        [email, digest(token)],
+      );
+      if (result.rowCount)
+        void fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + key,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from,
+            to: [email],
+            subject: "Life Compass sign-in",
+            text:
+              "Sign in within 15 minutes: " + origin() + "/auth#token=" + token,
+          }),
+          signal: AbortSignal.timeout(5000),
+        })
+          .then((r) => {
+            if (!r.ok) console.error("Magic delivery failed");
+          })
+          .catch(() => console.error("Magic delivery failed"));
+    }
+    return json({
+      message:
+        "If registered, check your email for a link valid for 15 minutes.",
+    });
+  }
+  const password = body.password;
+  if (
+    typeof password !== "string" ||
+    password.length < 8 ||
+    password.length > 1024
+  )
+    throw new Failure(400, "Use 8–1024 characters");
+  if (action === "signup") {
+    const hash = await hashPassword(password);
+    return transaction(async (db) => {
+      const uid = (
+        await db.query(
+          "insert into users(email,password_hash) values($1,$2) on conflict(email) do nothing returning id",
+          [email, hash],
+        )
+      ).rows[0]?.id;
+      if (!uid)
+        throw new Failure(400, "Unable to create account. Try signing in.");
+      await db.query("insert into profiles(user_id,email) values($1,$2)", [
+        uid,
+        email,
+      ]);
+      return session(db, uid, old);
+    });
+  }
+  const account = (
+    await pool().query("select id,password_hash from users where email=$1", [
+      email,
+    ])
+  ).rows[0];
+  if (!(await verify(password, account?.password_hash ?? "")) || !account)
+    throw new Failure(401, "Check your sign-in details");
+  const upgraded = !account.password_hash.startsWith(currentPrefix)
+    ? await hashPassword(password)
+    : null;
+  return transaction(async (db) => {
+    const current = await db.query(
+      "select id from users where id=$1 and password_hash=$2 for update",
+      [account.id, account.password_hash],
+    );
+    if (!current.rowCount) throw new Failure(401, "Check your sign-in details");
+    if (upgraded)
+      await db.query("update users set password_hash=$2 where id=$1", [
+        account.id,
+        upgraded,
+      ]);
+    return session(db, account.id, old);
+  });
+}
+async function session(db: PoolClient, uid: string, old: string) {
+  const token = random();
+  await db.query("delete from sessions where token_hash=$1", [old]);
+  await db.query(
+    "insert into sessions(user_id,token_hash,expires_at) values($1,$2,now()+interval '30 days')",
+    [uid, digest(token)],
+  );
+  const response = json({ ok: true });
+  response.cookies.set(cookie, token, { ...cookieOptions, maxAge: 2592000 });
+  return response;
+}
+async function handle(
+  db: PoolClient,
+  req: NextRequest,
+  action: string,
+  uid: string,
+  token: string,
+  raw: string,
+) {
+  const api = journal(db, uid);
+  if (req.method === "GET") {
+    if (action === "search")
+      return json(await api.search(req.nextUrl.searchParams));
+    if (action === "journal" || action === "export") {
+      const data = await api.read();
+      if (action === "journal") return json(data);
+      const md = req.nextUrl.searchParams.get("format") === "md";
+      return new NextResponse(
+        md
+          ? markdown(data as unknown as Journal)
+          : JSON.stringify(data, null, 2),
+        {
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Content-Type": md
+              ? "text/markdown; charset=utf-8"
+              : "application/json",
+            "Content-Disposition":
+              'attachment; filename="life-compass.' +
+              (md ? "md" : "json") +
+              '"',
+          },
+        },
+      );
+    }
+  } else if (req.method === "POST") {
+    if (action === "logout") {
+      await db.query(
+        "delete from sessions where user_id=$1 and token_hash=$2",
+        [uid, token],
+      );
+      const response = json({ ok: true });
+      response.cookies.set(cookie, "", { ...cookieOptions, maxAge: 0 });
+      return response;
+    }
+    if (["save", "upgrade", "reflections"].includes(action))
+      return json(await api.write(action, JSON.parse(raw)));
+  } else if (req.method === "DELETE" && action === "reflections")
+    return json(await api.write("delete", JSON.parse(raw)));
+  throw new Failure(404, "Unknown endpoint");
+}
+async function route(
+  req: NextRequest,
+  { params }: { params: { action: string } },
+) {
+  if (req.method !== "GET" && req.headers.get("origin") !== origin())
+    return json({ error: "Invalid origin" }, 403);
+  try {
+    const action = params.action;
+    const token = req.cookies.get(cookie)?.value;
+    const auth =
+      req.method === "POST" &&
+      ["signup", "login", "magic", "consume"].includes(action);
+    if (!auth && !token) throw new Failure(401, "Sign in to continue");
+    const hash = digest(token || "");
+    if (auth)
+      return await login(action, req, hash, await readBody(req, action));
+    const uid = (
+      await pool().query(
+        `update sessions set last_seen_at=now() where token_hash=$1 and expires_at>now() and last_seen_at>now()-interval '7 days' returning user_id`,
+        [hash],
+      )
+    ).rows[0]?.user_id;
+    if (!uid) throw new Failure(401, "Sign in to continue");
+    const raw = await readBody(req, action);
+    if (req.method === "POST" && action === "import") {
+      let dump;
+      try {
+        dump = normalize(raw);
+      } catch {
+        throw new Failure(400, "Invalid archive. Import one owner at a time.");
+      }
+      return json(await transaction((db) => journal(db, uid).restore(dump)));
+    }
+    return await transaction(
+      (db) => handle(db, req, action, uid, hash, raw),
+      req.method === "GET",
+    );
+  } catch (e) {
+    if (e instanceof Failure) return json({ error: e.message }, e.status);
+    const code = (e as { code?: string }).code;
+    if (code === "23505") return json({ error: "Record already exists" }, 409);
+    if (
+      e instanceof SyntaxError ||
+      e instanceof TypeError ||
+      /^2[23]/.test(code || "")
+    )
+      return json({ error: "Invalid input or missing parent record" }, 400);
+    return json({ error: "Journal unavailable. Retry shortly." }, 503);
+  }
+}
+export { route as GET, route as POST, route as DELETE };
