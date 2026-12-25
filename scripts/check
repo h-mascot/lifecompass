@@ -32,6 +32,7 @@ psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/search-upgrade.sql
 cat > "$root/pg_dump" <<'SH'
 #!/usr/bin/env bash
 set -eu
+[[ -z ${PGSERVICE+x} ]]
 [[ $PGCHANNELBINDING == require && $PGCONNECT_TIMEOUT == 5 ]]
 unset PGCHANNELBINDING
 exec "$REAL_PG_DUMP" "$@"
@@ -39,9 +40,18 @@ SH
 chmod +x "$root/pg_dump"
 REAL_PG_DUMP="$(command -v pg_dump)" PATH="$root:$PATH" \
   DATABASE_URL="$DATABASE_URL?channel_binding=require&connect_timeout=5" \
-  PGCHANNELBINDING='' PGCONNECT_TIMEOUT='' scripts/backup-to-glacier.sh --dry-run
+  PGSERVICE=ignored PGCHANNELBINDING='' PGCONNECT_TIMEOUT='' scripts/backup-to-glacier.sh --dry-run
 npm run lint
 npm run build
+cat > "$root/mail.cjs" <<'JS'
+const original = global.fetch;
+global.fetch = async (url, options) => {
+  if (String(url) !== "https://api.resend.com/emails") return original(url, options);
+  await new Promise(resolve => setTimeout(resolve, 3000));
+  return new Response("{}");
+};
+JS
+RESEND_API_KEY=test MAIL_FROM=test@example.test NODE_OPTIONS="--require=$root/mail.cjs" \
 python3 -c 'import os; os.setsid(); os.execvp("npm",["npm","run","start","--","-H","127.0.0.1","-p","35198"])' &
 server=$!
 for i in {1..60}; do
@@ -50,6 +60,6 @@ for i in {1..60}; do
   sleep 1
 done
 kill -0 "$server"
-node_modules/.bin/tsc --target es2022 --module commonjs --skipLibCheck --outDir "$root/unit" src/lib/insights.ts
-INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs
+node_modules/.bin/tsc --target es2022 --module commonjs --skipLibCheck --outDir "$root/unit" src/lib/insights.ts src/lib/import/index.ts
+INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs tests/import.mjs
 node tests/browser.mjs

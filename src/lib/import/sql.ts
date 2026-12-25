@@ -64,7 +64,7 @@ export function parseSql(input: string): Dump {
   // Full pg_dump files include functions such as handle_new_user, whose
   // bodies also contain INSERT statements. Skip those bodies and comments.
   const header =
-    /--[^\n]*|\/\*[\s\S]*?\*\/|"(?:""|[^"])*"|\bE'(?:''|\\[\s\S]|[^'\\])*'|'(?:''|[^'])*'|(?<![\w$\x80-\uFFFF])(\$(?:[A-Za-z_]\w*)?\$)|\b(INSERT\s+INTO|COPY)\s+(?:(?:"public"|public)\s*\.\s*)?"?(profiles|reflections|responses|achievements)\b"?\s*(?:\(([^)]*)\)\s*)?|\bCOPY\s+[^;\n]+?\s+FROM\s+stdin\s*;[^\n]*\n/gi;
+    /--[^\n]*|\/\*[\s\S]*?\*\/|"(?:""|[^"])*"|\bE'(?:''|\\[\s\S]|[^'\\])*'|'(?:''|[^'])*'|(?<![\w$\x80-\uFFFF])(\$(?:[A-Za-z_]\w*)?\$)|(?:(?:^|(?<=;))[ \t]*|\b)(INSERT\s+INTO|COPY)\s+(?:(?:"public"|public)\s*\.\s*)?"?(profiles|reflections|responses|achievements)\b"?\s*(?:\(([^)]*)\)\s*)?|(?:^|(?<=;))[ \t]*COPY[ \t][^;\n]*[ \t]FROM[ \t]+stdin[ \t]*;[^\n]*\n/gim;
   let pos = 0;
   function take(re: RegExp) {
     re.lastIndex = pos;
@@ -86,7 +86,7 @@ export function parseSql(input: string): Dump {
       continue;
     }
     if (!match[2]) {
-      if (/^COPY/i.test(match[0])) {
+      if (/^[ \t]*COPY/i.test(match[0])) {
         const terminator = /^\\\.\r?$/gm;
         terminator.lastIndex = header.lastIndex;
         if (!terminator.exec(input)) throw Error("Unterminated COPY block");

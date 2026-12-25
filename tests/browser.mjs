@@ -11,6 +11,14 @@ try {
     const page = await browser.newPage({ viewport: { width, height } });
     page.setDefaultTimeout(8000);
     const errors = [];
+    await page.exposeFunction("reportViolation", (directive) =>
+      errors.push("CSP " + directive),
+    );
+    await page.addInitScript(() =>
+      document.addEventListener("securitypolicyviolation", (e) =>
+        window.reportViolation(e.violatedDirective),
+      ),
+    );
     page.on("pageerror", (err) => errors.push(String(err)));
     page.on("console", (m) => {
       if (m.type() === "error") errors.push(m.text());
@@ -134,20 +142,22 @@ try {
         /2025[\s\S]*Momentum[\s\S]*2026[\s\S]*Stillness/,
       );
       await click("Import");
-      await page
-        .locator("input[type=file]")
-        .setInputFiles({
-          name: "journal.json",
-          mimeType: "application/json",
-          buffer: Buffer.from(archive),
-        });
+      await page.locator("input[type=file]").setInputFiles({
+        name: "journal.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(archive),
+      });
       await click("Import file");
       await page.getByText(/conflicts merged/).waitFor();
       await check("import");
       await click("Timeline");
       assert.deepEqual(JSON.parse(await download("JSON")), JSON.parse(archive));
       await check("restored");
-      console.log(width, height, "passed; 0 errors, 5xx, overflow or stripes");
+      console.log(
+        width,
+        height,
+        "passed; 0 console, page, CSP errors, 5xx, overflow or stripes",
+      );
     } catch (err) {
       console.error(
         errors,

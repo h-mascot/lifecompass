@@ -36,9 +36,12 @@ function collect(input: unknown): Dump {
     responses: [],
     achievements: [],
   };
-  function append(source: unknown) {
+  const journeys: Row[] = [];
+  function append(source: unknown, depth = 0): void {
+    if (depth > 16) throw Error("Archive too deep");
+    const descend = (value: unknown) => append(value, depth + 1);
     if (Array.isArray(source)) {
-      source.forEach(append);
+      source.forEach(descend);
       return;
     }
     const obj = row(source);
@@ -46,9 +49,9 @@ function collect(input: unknown): Dump {
       throw Error("Unsupported export version");
     if ("lifecompass-storage" in obj) {
       const value = obj["lifecompass-storage"];
-      return append(typeof value === "string" ? JSON.parse(value) : value);
+      return descend(typeof value === "string" ? JSON.parse(value) : value);
     }
-    if ("state" in obj) return append(obj.state);
+    if ("state" in obj) return descend(obj.state);
     if ("table" in obj) {
       const table = String(obj.table).replace(/^public\./, "") as Table;
       if (!tables.includes(table)) throw Error("Unknown table");
@@ -78,7 +81,7 @@ function collect(input: unknown): Dump {
     if (obj.journeys) {
       recognized = true;
       for (const [year, item] of Object.entries(obj.journeys)) {
-        out.reflections.unshift({ year: Number(year), ...row(item) });
+        journeys.push({ year: Number(year), ...row(item) });
       }
     }
     const active = obj.currentReflection;
@@ -105,12 +108,13 @@ function collect(input: unknown): Dump {
     if (recognized && obj.theme && out.profiles.length === 0)
       out.profiles.push({ theme: obj.theme });
     if (!recognized) {
-      if ("data" in obj) return append(obj.data);
-      if ("public" in obj) return append(obj.public);
+      if ("data" in obj) return descend(obj.data);
+      if ("public" in obj) return descend(obj.public);
       out[infer(obj)].push(obj);
     }
   }
   append(input);
+  out.reflections = journeys.reverse().concat(out.reflections);
   return out;
 }
 
@@ -120,10 +124,21 @@ export function normalize(input: string): Dump {
   if (!tables.some((key) => data[key].length))
     throw Error("No journal data found");
   const owners = new Set<string>();
+  let count = 0;
   function clean(value: unknown, profile = false) {
-    const r = canonical(value);
-    const owner = r.user_id ?? (profile ? r.id : undefined);
-    if (owner != null) owners.add(String(owner));
+    if (++count > 25000) throw Error("Too many archive rows");
+    const source = row(value);
+    for (const owner of [
+      source.user_id,
+      source.userId,
+      profile ? source.id : null,
+    ]) {
+      if (owner == null) continue;
+      if (typeof owner !== "string" && typeof owner !== "number")
+        throw Error("Invalid owner");
+      owners.add(String(owner));
+    }
+    const r = canonical(source);
     if (owners.size > 1) throw Error("Import only one account at a time");
     delete r.user_id;
     if (profile) delete r.id;
@@ -169,7 +184,7 @@ export function normalize(input: string): Dump {
           item !== null && typeof item === "object" && "value" in item
             ? item
             : { value: item };
-        answer({ question_id: question, ...canonical(a), reflection_id: id });
+        answer({ question_id: question, ...row(a), reflection_id: id });
       }
     }
   }

@@ -362,6 +362,7 @@ test("magic links are private, expiring and atomic under concurrent consumption"
   const { credentials, cookie } = await signup();
   const message = async (email) =>
     (await success(await request("magic", "", { email }))).json();
+  const started = performance.now();
   assert.deepEqual(
     await message(credentials.email),
     await message("none@example.test"),
@@ -371,6 +372,33 @@ test("magic links are private, expiring and atomic under concurrent consumption"
   const db = new Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
   try {
+    assert.ok(
+      performance.now() - started < 2000,
+      "response waited for delivery",
+    );
+    const tokens = async () =>
+      (
+        await db.query(
+          "select token_hash from magic_link_tokens join users on users.id=user_id where email=$1",
+          [credentials.email],
+        )
+      ).rows;
+    const first = await tokens();
+    assert.equal(first.length, 1);
+    await message(credentials.email);
+    assert.deepEqual(await tokens(), first);
+    await db.query("update auth_limits set expires_at=now() where bucket=$1", [
+      createHash("sha256")
+        .update("cooldown:" + credentials.email)
+        .digest("hex"),
+    ]);
+    await message(credentials.email);
+    const replaced = await tokens();
+    assert.equal(replaced.length, 1);
+    assert.notDeepEqual(replaced, first);
+    await db.query("delete from magic_link_tokens where token_hash=$1", [
+      replaced[0].token_hash,
+    ]);
     const issue = async (minutes) => {
       const token = randomUUID();
       await db.query(
@@ -542,5 +570,113 @@ test("search finds textarea words after newline, tab and carriage return", async
         "&year=2021&period=q1&mode=quick",
     );
     assert.equal(hits.length, 1, word);
+  }
+});
+
+test("production headers and streaming limits", async () => {
+  const { headers } = await fetch(base + "/auth");
+  assert.equal(headers.get("x-powered-by"), null);
+  assert.match(headers.get("strict-transport-security"), /max-age=63072000/);
+  const policy = headers.get("content-security-policy");
+  for (const directive of [
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "'nonce-",
+  ])
+    assert.ok(policy.includes(directive), policy);
+  const { cookie } = await signup();
+  assert.match(cookie, /^lc_session=/);
+  for (const [action, size] of [
+    ["login", 16384],
+    ["save", 524288],
+    ["upgrade", 524288],
+    ["import", 5242880],
+  ]) {
+    const response = await fetch(base + "/api/" + action, {
+      method: "POST",
+      headers: { origin: base, cookie },
+      duplex: "half",
+      body: (async function* () {
+        yield "a".repeat(size);
+        yield "b";
+      })(),
+    });
+    assert.equal(response.status, 413, action);
+  }
+  const { id } = await (
+    await success(
+      await request("reflections", cookie, {
+        year: 2025,
+        mode: "quick",
+        period: "q1",
+      }),
+    )
+  ).json();
+  for (const answers of ["bad", [], null])
+    assert.equal((await request("save", cookie, { id, answers })).status, 400);
+  await success(
+    await request("upgrade", cookie, {
+      id,
+      mode: "ok",
+      answers: { dreams: "x".repeat(20000) },
+    }),
+  );
+});
+
+test("password upgrade, idle expiry, pruning and auth limits", async () => {
+  const { Client } = await import("pg");
+  const { scryptSync, randomBytes } = await import("node:crypto");
+  const db = new Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    const { cookie, credentials } = await signup();
+    const { email, password } = credentials;
+    const { id, password_hash } = (
+      await db.query("select * from users where email=$1", [email])
+    ).rows[0];
+    const format = /^scrypt\$65536\$8\$2\$[a-f0-9]{64}\$[a-f0-9]{128}$/;
+    assert.match(password_hash, format);
+    await db.query(
+      "update sessions set last_seen_at=now()-interval '8 days' where user_id=$1",
+      [id],
+    );
+    assert.equal((await request("journal", cookie)).status, 401);
+    const salt = randomBytes(32).toString("hex");
+    await db.query("update users set password_hash=$2 where id=$1", [
+      id,
+      salt + ":" + scryptSync(password, salt, 64).toString("hex"),
+    ]);
+    await success(await request("login", "", credentials));
+    assert.match(
+      (await db.query("select password_hash from users where id=$1", [id]))
+        .rows[0].password_hash,
+      format,
+    );
+    assert.equal(
+      (await db.query("select * from sessions where user_id=$1", [id]))
+        .rowCount,
+      1,
+    );
+    const duplicate = await request("signup", "", credentials);
+    assert.equal(duplicate.status, 400);
+    assert.equal(duplicate.headers.get("set-cookie"), null);
+    for (let i = 0; i < 5; i++)
+      await success(await request("magic", "", { email }));
+    assert.equal(
+      (await request("magic", "", { email: email.toUpperCase() })).status,
+      429,
+    );
+    for (let i = 0; i <= 40; i++) {
+      const r = await fetch(base + "/api/login", {
+        method: "POST",
+        headers: { origin: base, "x-real-ip": "192.0.2.5" },
+        body: "{}",
+      });
+      assert.equal(r.status, i === 40 ? 429 : 400);
+    }
+  } finally {
+    await db.end();
   }
 });

@@ -14,6 +14,7 @@ export function pool() {
   return (shared.lifePool ??= new Pool({
     connectionString: process.env.DATABASE_URL,
     max: 5,
+    statement_timeout: 10000,
     idleTimeoutMillis: 10000,
     connectionTimeoutMillis: 5000,
     allowExitOnIdle: true,
@@ -209,6 +210,14 @@ select $1,year,period,period_label,$3,started_at,id from reflections where user_
         );
     } else throw new Failure(400, "Invalid request");
     if (action === "save" || action === "upgrade") {
+      if (
+        b.answers !== undefined &&
+        (!b.answers ||
+          typeof b.answers !== "object" ||
+          Array.isArray(b.answers) ||
+          Object.getPrototypeOf(b.answers) !== Object.prototype)
+      )
+        throw new Failure(400, "Expected an answers object");
       const answers = b.question_id
         ? { [b.question_id]: b.value }
         : b.answers || {};
