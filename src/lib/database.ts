@@ -1,0 +1,249 @@
+import { Pool, PoolClient } from "pg";
+import { normalize } from "./import";
+import { getQuestionsForMode } from "./questions";
+import type { Mode } from "./types";
+
+function hasContent(value: unknown): boolean {
+  if (value && typeof value === "object")
+    return Object.values(value).some(hasContent);
+  return value != null && String(value).trim().length > 0;
+}
+const shared = globalThis as typeof globalThis & { lifePool?: Pool };
+export function pool() {
+  if (!process.env.DATABASE_URL) throw new Error("Missing database");
+  return (shared.lifePool ??= new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 5,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 5000,
+    allowExitOnIdle: true,
+  }));
+}
+export class Failure extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+const tables = {
+  profiles: [
+    "email",
+    "full_name",
+    "avatar_url",
+    "theme",
+    "created_at",
+    "updated_at",
+  ],
+  reflections: [
+    "id",
+    "year",
+    "period",
+    "period_label",
+    "mode",
+    "progress",
+    "completed",
+    "started_at",
+    "completed_at",
+    "upgraded_from",
+    "created_at",
+    "updated_at",
+  ],
+  responses: [
+    "id",
+    "reflection_id",
+    "question_id",
+    "value",
+    "created_at",
+    "updated_at",
+  ],
+  achievements: ["id", "type", "unlocked_at"],
+};
+const keys = {
+  profiles: [],
+  reflections: ["id"],
+  responses: ["reflection_id", "question_id"],
+  achievements: ["type"],
+};
+const order = {
+  profiles: "user_id",
+  reflections:
+    "year,case period when 'q1' then 1 when 'mid_year' then 2 else 3 end,started_at,id",
+  responses: "reflection_id,question_id",
+  achievements: "type",
+};
+const names = Object.keys(tables) as (keyof typeof tables)[];
+export function journal(db: PoolClient, user: string) {
+  const query = (sql: string, ...args: unknown[]) =>
+    db.query(sql, [user, ...args]);
+  async function read() {
+    const result: Record<string, unknown> = { schemaVersion: 1 };
+    for (const table of names) {
+      result[table] = (
+        await query(
+          `select extra || (to_jsonb(t)-'extra'-'user_id'-'search_vector') as item from ${table} t where user_id=$1 order by ${order[table]}`,
+        )
+      ).rows.map((r) => r.item);
+    }
+    return result;
+  }
+  async function restore(raw: string) {
+    let dump;
+    try {
+      dump = normalize(raw);
+    } catch {
+      throw new Failure(400, "Invalid archive. Import one owner at a time.");
+    }
+    let inserted = 0,
+      conflicts = 0;
+    for (const table of names) {
+      for (const row of dump[table]) {
+        const fields = tables[table].filter((f) => Object.hasOwn(row, f));
+        const extra = Object.fromEntries(
+          Object.entries(row).filter(
+            ([k]) =>
+              !fields.includes(k) &&
+              !["user_id", "search_vector", "extra"].includes(k),
+          ),
+        );
+        const values = fields.map((f) =>
+          f === "value" ? JSON.stringify(row[f]) : row[f],
+        );
+        const columns = [...fields, "extra"];
+        const changes = columns
+          .filter((f) => !(keys[table] as string[]).includes(f))
+          .map((f) =>
+            f === "extra"
+              ? `extra=${table}.extra || excluded.extra`
+              : `${f}=excluded.${f}`,
+          );
+        const record = await query(
+          `insert into ${table}(user_id,${columns}) values($1,${columns.map((_, i) => "$" + (i + 2))})
+on conflict (user_id${keys[table].map((k) => "," + k).join("")}) do update set ${changes} returning xmax=0 as fresh`,
+          ...values,
+          JSON.stringify(extra),
+        );
+        if (record.rows[0].fresh) inserted++;
+        else conflicts++;
+      }
+    }
+    const summary = { inserted, conflicts };
+    await query(
+      "insert into import_audits(user_id,summary) values($1,$2)",
+      summary,
+    );
+    return summary;
+  }
+  async function search(params: URLSearchParams) {
+    return (
+      await query(
+        `select reflection_id,question_id,value,year,period,mode from responses a join reflections r on r.user_id=a.user_id and r.id=a.reflection_id
+where a.user_id=$1 and r.user_id=$1 and search_vector @@ plainto_tsquery('simple',$2)
+and ($3::int is null or year=$3) and ($4::text is null or period=$4) and ($5::text is null or mode=$5) order by year desc`,
+        params.get("q"),
+        params.get("year") || null,
+        params.get("period") || null,
+        params.get("mode") || null,
+      )
+    ).rows;
+  }
+  async function write(
+    action: string,
+    b: {
+      id: string;
+      year: number;
+      period: string;
+      mode: Mode;
+      question_id: string;
+      value: unknown;
+      completed: boolean;
+      answers?: Record<string, unknown>;
+    },
+  ) {
+    if (action === "reflections" && !b.id) {
+      return (
+        await query(
+          "insert into reflections(user_id,year,period,mode) values($1,$2,$3,$4) returning id",
+          b.year,
+          b.period,
+          b.mode,
+        )
+      ).rows[0];
+    }
+    const source = (
+      await query(
+        "select * from reflections where user_id=$1 and id=$2 for update",
+        b.id,
+      )
+    ).rows[0];
+    if (!source) throw new Failure(404, "Reflection unavailable");
+    if (action === "delete") {
+      await query("delete from reflections where user_id=$1 and id=$2", b.id);
+      return { deleted: true };
+    }
+    if (action === "upgrade") {
+      if (!(
+        (source.mode === "quick" && b.mode === "ok") ||
+        (source.mode === "ok" && b.mode === "deep")
+      ))
+        throw new Failure(400, "Invalid upgrade");
+      const copy = (
+        await query(
+          `insert into reflections(user_id,year,period,period_label,mode,started_at,upgraded_from)
+select $1,year,period,period_label,$3,started_at,id from reflections where user_id=$1 and id=$2 returning id`,
+          b.id,
+          b.mode,
+        )
+      ).rows[0];
+      await query(
+        "insert into responses(user_id,reflection_id,question_id,value,created_at,updated_at,extra) select $1,$3,question_id,value,created_at,updated_at,extra from responses where user_id=$1 and reflection_id=$2",
+        b.id,
+        copy.id,
+      );
+      b.id = copy.id;
+    } else if (action === "save") {
+      if (b.completed === true)
+        await query(
+          "insert into achievements(user_id,type) values($1,'first_journey') on conflict do nothing",
+        );
+    } else throw new Failure(400, "Invalid request");
+    if (action === "save" || action === "upgrade") {
+      const answers = b.question_id
+        ? { [b.question_id]: b.value }
+        : b.answers || {};
+      for (const [key, value] of Object.entries(answers)) {
+        await query(
+          `insert into responses(user_id,reflection_id,question_id,value) values($1,$2,$3,$4)
+on conflict(user_id,reflection_id,question_id) do update set value=excluded.value,updated_at=now()`,
+          b.id,
+          key,
+          JSON.stringify(value),
+        );
+      }
+    }
+    const questions = getQuestionsForMode(
+      action === "upgrade" ? b.mode : source.mode,
+    );
+    const saved = await query(
+      "select value from responses where user_id=$1 and reflection_id=$2 and question_id=any($3::text[])",
+      b.id,
+      questions.map((q) => q.id),
+    );
+    const progress = Math.floor(
+      (saved.rows.filter((r) => hasContent(r.value)).length * 100) /
+        questions.length,
+    );
+    await query(
+      `update reflections set updated_at=now(),completed=coalesce($3,completed),
+completed_at=case when $3 then coalesce(completed_at,now()) when not $3 then null else completed_at end,
+progress=case when coalesce($3,completed) then 100 else $4::int end
+where user_id=$1 and id=$2`,
+      b.id,
+      b.completed,
+      progress,
+    );
+    return { id: b.id };
+  }
+  return { read, restore, search, write };
+}

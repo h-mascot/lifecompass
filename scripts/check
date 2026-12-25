@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="${PG14_BIN:-/opt/homebrew/opt/postgresql@14/bin}:$PATH"
+export BASE_URL=http://localhost:35198
+export APP_ORIGIN=$BASE_URL
+export DATABASE_URL=postgresql://compass@127.0.0.1:55498/postgres
+export RESEND_API_KEY='' MAIL_FROM='' NEXT_TELEMETRY_DISABLED=1
+umask 077
+root=/tmp/lifecompass-pg14
+mkdir "$root"
+cleanup(){
+  if [[ -n ${server:-} ]]; then
+    kill -TERM -- "-$server" 2>/dev/null || true
+    wait "$server" || true
+  fi
+  if [[ -f "$root/data/postmaster.pid" ]]; then
+    pg_ctl -D "$root/data" -m fast -w stop || return 1
+  fi
+  rm -rf "$root"
+}
+trap cleanup EXIT
+initdb --version | grep ' 14\.'
+initdb -D "$root/data" -U compass -A trust -E UTF8 --locale=C > "$root/init.log"
+pg_ctl -D "$root/data" -o "-p 55498 -h 127.0.0.1 -k $root" -l "$root/postgres.log" -w start
+for pass in 1 2; do
+  for migration in db/migrations/*.sql; do
+    psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "$migration"
+  done
+done
+scripts/backup-to-glacier.sh --dry-run
+npm run lint
+npm run build
+python3 -c 'import os; os.setsid(); os.execvp("npm",["npm","run","start","--","-H","127.0.0.1","-p","35198"])' &
+server=$!
+for i in {1..60}; do
+  kill -0 "$server"
+  if curl -fsS "$BASE_URL/auth" >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+kill -0 "$server"
+node_modules/.bin/tsc --target es2022 --module commonjs --skipLibCheck --outDir "$root/unit" src/lib/insights.ts
+INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs
+node tests/browser.mjs
