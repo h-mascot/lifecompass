@@ -95,7 +95,7 @@ Apply all migrations, including 010 (access), 011 (extended grants and reviews),
 | `save_recommendation` | `recommendations:write` | Saves a decision keyed by next step. Use accepted, dismissed or done |
 | `finish_review`, `upgrade_review` | `reviews:write` | Finish the original or open or create its next version |
 | `get_insights` | `reviews:read` | Yearly area ratings, evidence and recurring themes |
-| `import_journal` | `journal:import` and `reviews:write` | Merge a single owner's archive string. A compass block also requires all five planning, daily, period, alignment and recommendation write permissions |
+| `import_journal` | `journal:import` and `reviews:write` | Merge a single owner's archive string. A compass block also requires `plan:write`, `daily:write`, `periods:write` and `recommendations:write` |
 | `get_rating_context` | `context:read` | Filter by year and optionally question and area |
 | `save_rating_context`, `import_rating_context` | `context:write` | Edit a single note or import a map. Appending lists also requires `reviews:write` |
 | `assessment_brief`, `submit_assessment` | `assessment:submit` alone | Blind prompts, allowed source names and immutable submissions for journal or agent performance |

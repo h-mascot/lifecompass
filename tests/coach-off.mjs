@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { session } from "./mcp-client.mjs";
+import { client, issue, session } from "./mcp-client.mjs";
 
 // Run against both an unlisted user and a server without any model settings.
 export async function verifyOff(user, agent) {
@@ -57,6 +57,16 @@ export async function verifyOff(user, agent) {
     status: "dismissed",
     nextStep: "LegacyRuleStep",
   };
+  const importer = client(
+    await issue(user, [
+      "journal:import",
+      "reviews:write",
+      "plan:write",
+      "daily:write",
+      "periods:write",
+      "recommendations:write",
+    ]),
+  );
   const restore = async () => {
     const archive = JSON.stringify({
       reflections: [
@@ -67,7 +77,7 @@ export async function verifyOff(user, agent) {
         plan: { ...plan, proposals: [idea], decisions: [step, dismissed] },
       },
     });
-    await agent.ok("import_journal", { archive });
+    await importer.ok("import_journal", { archive });
   };
   await restore();
   idea.reason += "2";

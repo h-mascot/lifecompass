@@ -69,7 +69,6 @@ export const journalTools = [
             "daily:write",
             "periods:write",
             "recommendations:write",
-            "alignment:check",
           ].every((s) => scopes.includes(s))
         )
           throw new Failure(403, "Requires planning writes");
