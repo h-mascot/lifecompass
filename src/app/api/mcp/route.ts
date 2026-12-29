@@ -43,9 +43,9 @@ async function handle(req: Request) {
   if (!bearer) return json({ error: unauthorized.message }, 401);
   const token = (
     await pool().query<Token>(
-      `select id,user_id,agent,scopes, revoked_at is null and expires_at > now() as active
-     from agent_tokens where token_hash=$1`,
-      [digest(bearer[1])],
+      `select id,user_id,agent,coalesce(permissions,scopes) as scopes, revoked_at is null and expires_at > now() as active
+     from agent_tokens where (permissions is null and token_hash=$1) or (permissions is not null and token_hash=$2)`,
+      [digest(bearer[1]), digest("v2:" + bearer[1])],
     )
   ).rows[0];
   if (!token?.active) return json({ error: unauthorized.message }, 401);

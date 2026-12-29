@@ -1,13 +1,21 @@
+import {
+  reviewData,
+  savePerformance,
+  builtIn,
+  changeSource,
+  supplyEvidence,
+} from "@/lib/agent/assessments";
+import { putContext } from "@/lib/agent/context";
 import { NextRequest, NextResponse } from "next/server";
 import {
   readPlan,
   changePlan,
   restorePlan,
-  checkRevision,
   date,
   proposed,
 } from "@/lib/planning";
-import { historyOf, type Analysis } from "@/lib/plan";
+import { coachInput } from "@/lib/agent/plan-tools";
+import { type Analysis } from "@/lib/plan";
 import { evaluate } from "@/lib/coach/model.mjs";
 import { isIP } from "node:net";
 import {
@@ -187,6 +195,12 @@ async function session(db: PoolClient, uid: string, old: string) {
   response.cookies.set(cookie, token, { ...cookieOptions, maxAge: 2592000 });
   return response;
 }
+async function audit(db: PoolClient, uid: string, action: string) {
+  await db.query("insert into owner_activity(user_id,action) values($1,$2)", [
+    uid,
+    action,
+  ]);
+}
 async function handle(
   db: PoolClient,
   req: NextRequest,
@@ -197,6 +211,9 @@ async function handle(
 ) {
   const api = journal(db, uid);
   if (req.method === "GET") {
+    if (action === "review-data") return json(await reviewData(db, uid));
+    if (action === "coaching-records")
+      return json(await coachingRecords(db, uid));
     if (action === "plan") return json(await readPlan(db, uid));
     if (action === "agent-tokens") return json(await settings(db, uid));
     if (action === "search")
@@ -204,8 +221,9 @@ async function handle(
     if (action === "journal" || action === "export") {
       const data = await api.read();
       if (action === "journal") return json(data);
-      const { plan } = await readPlan(db, uid);
       data.coaching_records = await coachingRecords(db, uid);
+      data.agent_review = await reviewData(db, uid);
+      const { plan } = await readPlan(db, uid);
       const md = req.nextUrl.searchParams.get("format") === "md";
       return new NextResponse(
         md
@@ -226,6 +244,16 @@ async function handle(
       );
     }
   } else if (req.method === "POST") {
+    if (action === "rating-context")
+      return json({ status: await putContext(db, uid, JSON.parse(raw)) });
+    if (action === "review-sources")
+      return json(await changeSource(db, uid, JSON.parse(raw)));
+    if (action === "review-evidence")
+      return json(await supplyEvidence(db, uid, JSON.parse(raw)));
+    if (action === "agent-review")
+      return json(await savePerformance(db, uid, JSON.parse(raw)));
+    if (action === "run-assessment")
+      return json(await builtIn(db, uid, JSON.parse(raw)));
     if (action === "plan")
       return json(await changePlan(db, uid, JSON.parse(raw)));
     if (action === "agent-tokens" || action === "revoke-agent-token")
@@ -239,8 +267,26 @@ async function handle(
       response.cookies.set(cookie, "", { ...cookieOptions, maxAge: 0 });
       return response;
     }
-    if (["save", "upgrade", "reflections"].includes(action))
-      return json(await api.write(action, JSON.parse(raw)));
+    if (["save", "upgrade", "reflections"].includes(action)) {
+      const body = JSON.parse(raw);
+      if (body.contexts !== undefined) {
+        if (
+          !["save", "upgrade"].includes(action) ||
+          !Array.isArray(body.contexts)
+        )
+          throw new Failure(400, "Invalid context");
+        const entry = (
+          await db.query(
+            "select year from reflections where user_id=$1 and id=$2 for update",
+            [uid, body.id],
+          )
+        ).rows[0];
+        if (!entry) throw new Failure(404, "Review unavailable");
+        for (const item of body.contexts)
+          await putContext(db, uid, { ...item, year: entry.year });
+      }
+      return json(await api.write(action, body));
+    }
   } else if (req.method === "DELETE" && action === "reflections")
     return json(await api.write("delete", JSON.parse(raw)));
   throw new Failure(404, "Unknown endpoint");
@@ -275,15 +321,10 @@ async function route(
       const proposal =
         body.proposal === undefined ? null : proposed(body.proposal);
       await limit("coach:" + uid, 40);
-      const { state, history } = await transaction(async (db) => {
-        const state = await readPlan(db, uid);
-        checkRevision(state, body.revision);
-        const data = await journal(db, uid).read();
-        return {
-          state,
-          history: historyOf(state.plan, data as unknown as Journal, today),
-        };
-      }, true);
+      const { state, history } = await transaction(
+        (db) => coachInput(db, uid, body.revision, today),
+        true,
+      );
       // Never hold a database client while the optional inference request runs.
       const analysis: Analysis = await evaluate(
         { ...history, proposals: proposal ? [proposal] : [] },
@@ -295,9 +336,10 @@ async function route(
           date: today,
           text: proposal.text,
         };
-        const updated = await transaction((db) =>
-          changePlan(db, uid, body, checked),
-        );
+        const updated = await transaction(async (db) => {
+          await audit(db, uid, action);
+          return changePlan(db, uid, body, checked);
+        });
         return json({ analysis, state: updated });
       }
       return json({ analysis });
@@ -314,6 +356,7 @@ async function route(
         : undefined;
       return json(
         await transaction(async (db) => {
+          await audit(db, uid, action);
           const summary = await journal(db, uid).restore(dump);
           if (compass !== undefined) {
             if (compass?.version !== 2)
@@ -324,10 +367,11 @@ async function route(
         }),
       );
     }
-    return await transaction(
-      (db) => handle(db, req, action, uid, hash, raw),
-      req.method === "GET",
-    );
+    return await transaction(async (db) => {
+      const result = await handle(db, req, action, uid, hash, raw);
+      if (req.method !== "GET") await audit(db, uid, action);
+      return result;
+    }, req.method === "GET");
   } catch (e) {
     if (e instanceof Failure) return json({ error: e.message }, e.status);
     const code = (e as { code?: string }).code;

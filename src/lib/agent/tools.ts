@@ -1,4 +1,5 @@
-import type { PoolClient } from "pg";
+import { tool } from "./tool";
+export type { Context } from "./tool";
 import { z } from "zod";
 import { Failure, journal } from "../database";
 import type { Journal } from "../journal";
@@ -12,40 +13,17 @@ import {
   saveInput,
 } from "./reviews";
 
-export type Context = {
-  db: PoolClient;
-  user_id: string;
-  agent: string;
-  scopes: string[];
-  targets: string[];
-};
-
-function tool<T extends z.ZodObject>(
-  name: string,
-  scope: "reviews:read" | "reviews:write" | "coaching:read" | "coaching:append",
-  description: string,
-  schema: T,
-  handle: (ctx: Context, input: z.infer<T>) => Promise<object>,
-) {
-  const inputSchema = z.toJSONSchema(schema);
-  return {
-    definition: {
-      name,
-      description: description + " Requires " + scope + ".",
-      inputSchema,
-    },
-    async run(ctx: Context, raw: unknown) {
-      if (!ctx.scopes.includes(scope))
-        throw new Failure(403, "Requires " + scope);
-      const parsed = schema.safeParse(raw);
-      if (!parsed.success) throw new Failure(400, "Invalid tool arguments");
-      return handle(ctx, parsed.data);
-    },
-  };
-}
-
+import { planTools } from "./plan-tools";
+import { contextTools, contexts } from "./context";
+import { assessmentTools, assessments, performance } from "./assessments";
+import { journalTools } from "./journal-tools";
+import { readPlan } from "../planning";
 const empty = z.strictObject({});
 const registry = [
+  ...planTools,
+  ...contextTools,
+  ...assessmentTools,
+  ...journalTools,
   tool(
     "list_questions",
     "reviews:read",
@@ -133,6 +111,20 @@ const registry = [
         reflections,
         responses,
         achievements,
+        ...(scopes.includes("plan:read")
+          ? {
+              compass: { version: 2, plan: (await readPlan(db, user_id)).plan },
+            }
+          : {}),
+        ...(scopes.includes("context:read")
+          ? { rating_context: await contexts(db, user_id) }
+          : {}),
+        ...(scopes.includes("assessment:read")
+          ? {
+              assessments: await assessments(db, user_id),
+              agent_reviews: await performance(db, user_id),
+            }
+          : {}),
         ...(scopes.includes("coaching:read")
           ? { coaching_records: await coachingRecords(db, user_id) }
           : {}),

@@ -1,0 +1,532 @@
+import { test, after, before } from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { spawnSync } from "node:child_process";
+import { Client } from "pg";
+import { signup, issue, client, session } from "./mcp-client.mjs";
+import { permissions } from "../src/lib/agent/permissions.mjs";
+import { endpoint } from "../src/lib/coach/model.mjs";
+import { capabilities, additional } from "./capabilities.mjs";
+
+const db = new Client({ connectionString: process.env.DATABASE_URL });
+const scopes = Object.keys(permissions).filter(
+  (s) => s !== "assessment:submit",
+);
+const year = 2026,
+  q = "life_areas_past",
+  area_id = "health_fitness";
+const key = { year, question_id: q, area_id };
+const synthetic = "OwnerOnlyQuartz";
+const used = new Set();
+let owner, other, grant, agent, blind, foreign, review_id;
+const ownerRequest = async (user, action, body, status = 200) => {
+  const r = await session(user, action, body);
+  assert.equal(r.status, status, action);
+  return r.json();
+};
+const call = async (m, name, args) => {
+  const value = await m.ok(name, args);
+  used.add(name);
+  return value;
+};
+const assessor = async (user, name = "Independent") =>
+  client(await issue(user, ["assessment:submit"], name));
+const ask = (name, args) => call(agent, name, args);
+const submit = (args) => call(blind, "submit_assessment", args);
+const cited = {
+  source: "performance",
+  reference: "Week 42",
+  excerpt: "Twelve trail sessions recorded in October.",
+};
+before(async () => {
+  await db.connect();
+  owner = await signup();
+  other = await signup();
+  grant = await issue(owner, scopes, "Planner");
+  agent = client(grant);
+  blind = await assessor(owner);
+  foreign = client(await issue(other, scopes, "Foreign"));
+  ({ review_id } = await ask("create_review", {
+    year,
+    period: "year_end",
+    mode: "quick",
+  }));
+});
+after(() => db.end());
+test("agent plan, cadence, both review periods, drift, advice, alignment and history", async () => {
+  const { revision } = await ask("get_plan");
+  assert.equal(revision, 0);
+  let rev = revision;
+  const write = async (name, value) => {
+    const result = await ask(name, { revision: rev, value });
+    assert.equal(result.revision, ++rev);
+    return result.id;
+  };
+  await write("set_purpose", "Keep my promises");
+  await agent.denied("set_purpose", { value: "edit", revision: 0 }, /changed/);
+  await agent.denied(
+    "set_purpose",
+    { value: "edit", revision: 1, kind: "consent" },
+    /Invalid/,
+  );
+  const aimId = await write("save_aim", {
+    title: "Run outside",
+    area: "health",
+    why: "Time outdoors",
+    horizon: "2030-10-01",
+  });
+  const goal = {
+    aimId,
+    title: "Run trails",
+    measure: "Weekly",
+    targetPerWeek: 3,
+  };
+  const parentId = await write("save_goal", {
+    ...goal,
+    parentId: null,
+    level: "year",
+    period: "2026",
+  });
+  const gid = await write("save_goal", {
+    ...goal,
+    parentId,
+    level: "quarter",
+    period: "2026-Q4",
+  });
+  const today = "2026-12-29";
+  await write("save_daily_review", {
+    date: today,
+    did: "Run trails",
+    goalIds: [gid],
+    note: "Before lunch",
+    energy: 4,
+  });
+  for (const period of ["2026-Q4", "2026"]) {
+    await write("save_period_review", {
+      period,
+      reflection: "Before lunch",
+      next: "Keep Thursday free",
+    });
+    const rollup = await ask("get_period_review", { period });
+    assert.equal(rollup.days.length, 1);
+    assert.equal(rollup.goals[0].count, 1);
+    assert.ok(rollup.reviews.some((r) => r.period === period));
+  }
+  const { record } = await ask("append_coaching_record", {
+    title: "Orchard",
+    body: "Plant heirloom apples",
+    kind: "commitment",
+    source: "Synthetic meeting",
+    occurred_on: today,
+  });
+  const check = await ask("check_alignment", {
+    revision: rev,
+    today,
+    proposal: "Plant heirloom apples",
+  });
+  assert.ok(check.alignment.evidence.includes("coach:" + record.id));
+  assert.equal(check.revision, ++rev);
+  assert.ok(
+    Array.isArray((await ask("check_drift", { today, revision: rev })).drift),
+  );
+  const { recommendations } = await ask("get_recommendations", {
+    today,
+    revision: rev,
+  });
+  assert.ok(recommendations[0].evidence.length);
+  for (const status of ["accepted", "done", "dismissed"])
+    await write("save_recommendation", {
+      ...recommendations[0],
+      status,
+      date: today,
+    });
+  await write("save_recommendation", {
+    text: "Orchard",
+    date: today,
+    status: "accepted",
+    nextStep: "Plant two trees",
+    evidence: ["coach:" + record.id],
+  });
+  const state = await ask("get_plan");
+  assert.equal(state.optIn, false);
+  assert.equal(state.plan.decisions.length, 2);
+  assert.equal((await foreign.ok("get_plan")).plan.aims.length, 0);
+  await foreign.denied(
+    "save_recommendation",
+    { revision: 0, value: { ...state.plan.decisions.at(-1) } },
+    /Evidence/,
+  );
+  assert.deepEqual(await ownerRequest(other, "coaching-records"), []);
+  const writer = client(await issue(owner, ["daily:write"]));
+  for (const name of additional.filter((n) => n !== "save_daily_review"))
+    await writer.denied(name, {}, /Requires/);
+});
+test("rating context and CLI round trip preserve scores and append distinct long list items", async () => {
+  const items = Array.from({ length: 21 }, (_, i) => "Milestone " + i);
+  await ask("save_answers", {
+    review_id,
+    answers: {
+      [q]: { [area_id]: 8 },
+      accomplishments: items,
+      gratitude: synthetic,
+    },
+  });
+  await ask("save_rating_context", { ...key, context: synthetic });
+  assert.equal(
+    (await ask("get_rating_context", key)).contexts[0].context,
+    synthetic,
+  );
+  const data = {
+    [area_id]: "Edited",
+    relationships: "Talked weekly",
+    accomplishments_extra: [items[0], "New step", "New step"],
+  };
+  assert.deepEqual(await ask("import_rating_context", { year, data }), {
+    inserted: 1,
+    updated: 0,
+    appended: 1,
+    skipped: 3,
+  });
+  const cli = (opts = []) =>
+    spawnSync(
+      process.execPath,
+      ["scripts/import-rating-context.mjs", "--year", "2026", ...opts],
+      {
+        input: JSON.stringify(data),
+        encoding: "utf8",
+        env: { ...process.env, LIFE_COMPASS_TOKEN: grant.token },
+      },
+    );
+  const ignored = cli();
+  assert.equal(ignored.status, 0);
+  assert.equal(ignored.stderr, "");
+  assert.deepEqual(JSON.parse(ignored.stdout), {
+    inserted: 0,
+    updated: 0,
+    skipped: 5,
+    appended: 0,
+  });
+  assert.equal(
+    (await ask("get_rating_context", key)).contexts[0].context,
+    synthetic,
+  );
+  const replaced = cli(["--overwrite"]);
+  assert.equal(replaced.status, 0);
+  assert.equal(replaced.stderr, "");
+  assert.deepEqual(JSON.parse(replaced.stdout), {
+    inserted: 0,
+    updated: 1,
+    skipped: 4,
+    appended: 0,
+  });
+  assert.equal(
+    (await ask("get_rating_context", key)).contexts[0].context,
+    "Edited",
+  );
+  const {
+    review: { answers },
+  } = await ask("get_review", { review_id });
+  assert.deepEqual(answers.accomplishments, [...items, "New step"]);
+  assert.equal(answers[q][area_id], 8);
+  assert.deepEqual((await foreign.ok("get_rating_context", key)).contexts, []);
+  await foreign.denied(
+    "import_rating_context",
+    { year, review_id, data },
+    /Choose/,
+  );
+  await ownerRequest(other, "rating-context", { ...key, context: "Other" });
+  assert.equal(
+    (await ask("get_rating_context", key)).contexts[0].context,
+    "Edited",
+  );
+  assert.ok(
+    !JSON.stringify(await ownerRequest(owner, "agent-tokens")).includes(
+      synthetic,
+    ),
+  );
+});
+test("blind commit, revocation, gaps, identity history, revisions and isolation", async () => {
+  const target = { year, review_id };
+  const b = {
+    ...key,
+    review_id,
+    answer: 6,
+    reasoning: "Training tapered off in winter.",
+    citations: [cited],
+  };
+  const brief = await call(blind, "assessment_brief", target);
+  assert.equal(brief.sources.length, 0);
+  assert.ok(brief.questions.some((x) => x.id === q));
+  assert.ok(!JSON.stringify(brief).includes(synthetic));
+  for (const op of [
+    "get_review",
+    "list_reviews",
+    "search_answers",
+    "get_rating_context",
+    "save_answers",
+    "save_rating_context",
+    "export_journal",
+    "get_plan",
+    "get_insights",
+    "get_assessments",
+    "list_agent_reviews",
+    "run_assessment",
+    "check_drift",
+    "import_journal",
+  ]) {
+    await blind.denied(op, {}, /Assessor/);
+  }
+  for (const name of [
+    "agent-tokens",
+    "review-sources",
+    "enable_source",
+    "consent",
+    "set_model_coaching",
+    "delete_review",
+  ]) {
+    assert.equal((await agent.send("tools/call", { name })).error.code, -32602);
+  }
+  await ownerRequest(
+    owner,
+    "agent-tokens",
+    { agent: "Mixed", days: 1, scopes: ["reviews:read", "assessment:submit"] },
+    400,
+  );
+  await blind.denied("submit_assessment", b, /disabled/);
+  const source = { source: "performance", enabled: true };
+  await ownerRequest(owner, "review-sources", source);
+  const outsider = await assessor(other);
+  await outsider.denied("assessment_brief", target, /unavailable/);
+  await outsider.denied("submit_assessment", b, /unavailable/);
+  const { assessment: first } = await submit(b);
+  assert.ok(first.independent);
+  assert.equal(first.revision, 1);
+  await blind.denied("submit_assessment", b, /revision/);
+  const { assessment: next } = await submit({
+    ...b,
+    revises: first.id,
+    answer: 7,
+  });
+  assert.equal(next.revision, 2);
+  assert.equal(next.revises, first.id);
+  await assert.rejects(
+    db.query("update assessments set reasoning='change' where id=$1", [
+      first.id,
+    ]),
+    /immutable/,
+  );
+  await assert.rejects(
+    db.query("delete from assessments where id=$1", [first.id]),
+    /immutable/,
+  );
+  const gap = await submit({ ...b, citations: [], area_id: "relationships" });
+  assert.equal(gap.assessment.answer, null);
+  assert.match(gap.assessment.reasoning, /Missing evidence/);
+  const seen = await assessor(owner, "Planner");
+  assert.equal(
+    (await seen.ok("submit_assessment", b)).assessment.independent,
+    false,
+  );
+  assert.equal(
+    (await ask("get_review", { review_id })).review.answers[q][area_id],
+    8,
+  );
+  assert.equal(
+    (await ask("get_assessments", { year })).assessments.find(
+      (a) => a.id === first.id,
+    ).answer,
+    6,
+  );
+  assert.deepEqual(
+    (await foreign.ok("get_assessments", { year })).assessments,
+    [],
+  );
+  await ownerRequest(owner, "review-sources", { ...source, enabled: false });
+  await blind.denied(
+    "submit_assessment",
+    { ...b, revises: next.id },
+    /disabled/,
+  );
+  await ownerRequest(
+    owner,
+    "review-evidence",
+    { year, source: source.source, excerpt: "Secret" },
+    403,
+  );
+});
+test("yearly performance has its own prompts and one review per agent", async () => {
+  const target = { year, agent_name: "Gardener" };
+  await ownerRequest(owner, "review-sources", {
+    source: cited.source,
+    enabled: true,
+  });
+  const brief = await blind.ok("assessment_brief", target);
+  assert.ok(brief.questions.some((q) => q.id === "delivery"));
+  assert.ok(!brief.questions.some((q) => q.id === "gratitude"));
+  await submit({
+    ...target,
+    question_id: "reliability",
+    answer: 7,
+    reasoning: "Repeated follow-through",
+    citations: [cited],
+  });
+  await ownerRequest(owner, "agent-review", {
+    ...target,
+    answers: { reliability: 9 },
+  });
+  await ownerRequest(owner, "agent-review", {
+    ...target,
+    answers: { delivery: "Regular trail reports" },
+  });
+  const overview = await ask("list_agent_reviews", { year });
+  assert.equal(overview.reviews.length, 1);
+  assert.equal(overview.reviews[0].answers.reliability, 9);
+  assert.equal(overview.assessments[0].answer, 7);
+  assert.equal(
+    (await foreign.ok("list_agent_reviews", { year })).reviews.length,
+    0,
+  );
+  await ownerRequest(other, "agent-review", {
+    ...target,
+    answers: { reliability: 1 },
+  });
+  const data = await ownerRequest(other, "review-data");
+  assert.ok(!JSON.stringify(data).includes("Regular trail"));
+  assert.deepEqual(data.assessments, []);
+  assert.ok(data.sources.every((s) => !s.enabled));
+});
+test("model receives only enabled owner evidence and refuses prohibited providers", async (t) => {
+  for (const [url, model] of [
+    ["https://api.minimax.io", "pinned"],
+    ["https://api.example.test", "g-l-m-5"],
+    ["https://api.example.test", "mini_max-4"],
+  ]) {
+    assert.equal(
+      endpoint({
+        COACH_BASE_URL: url,
+        COACH_MODEL: model,
+        COACH_API_KEY: "synthetic",
+      }),
+      null,
+    );
+  }
+  const target = { ...key, review_id };
+  const calls = [];
+  let sources = ["performance"];
+  const server = createServer(async (req, res) => {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    calls.push(data);
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                answer: 5,
+                reasoning: "One trail recorded.",
+                sources,
+              }),
+            },
+          },
+        ],
+      }),
+    );
+  });
+  server.listen(35197, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  await ownerRequest(owner, "review-evidence", {
+    year,
+    source: cited.source,
+    excerpt: "TrailLog",
+  });
+  await agent.denied("run_assessment", target, /Enable/);
+  const { revision } = await ask("get_plan");
+  await ownerRequest(owner, "plan", { revision, kind: "consent", value: true });
+  await ownerRequest(other, "run-assessment", target, 404);
+  await foreign.denied("run_assessment", target, /unavailable/);
+  const result = await call(agent, "run_assessment", target);
+  assert.equal(result.assessment.answer, 5);
+  assert.equal(result.assessment.built_in, true);
+  assert.match(calls[0], /TrailLog/);
+  assert.doesNotMatch(
+    calls[0],
+    /OwnerOnlyQuartz|Edited|Talked weekly|Plant heirloom|Milestone/,
+  );
+  sources = ["memory"];
+  await agent.denied(
+    "run_assessment",
+    { ...target, area_id: "relationships" },
+    /Unverified/,
+  );
+  await ownerRequest(owner, "review-sources", {
+    source: "performance",
+    enabled: false,
+  });
+  assert.deepEqual((await ownerRequest(owner, "review-data")).evidence, []);
+  const gap = await ownerRequest(owner, "run-assessment", {
+    ...target,
+    area_id: "relationships",
+  });
+  assert.equal(gap.answer, null);
+  assert.equal(calls.length, 2);
+  await ownerRequest(owner, "plan", {
+    revision: revision + 1,
+    kind: "consent",
+    value: false,
+  });
+});
+test("archive, insights, completion, upgrade and parity between discovery and successful calls", async () => {
+  await ask("get_insights", { year });
+  await ask("finish_review", { review_id });
+  assert.ok((await ask("get_review", { review_id })).review.completed);
+  const { id } = await ask("upgrade_review", { review_id, mode: "ok" });
+  assert.equal(
+    (await ask("get_review", { review_id: id })).review.answers.accomplishments
+      .length,
+    22,
+  );
+  const archive = JSON.stringify({
+    reflections: [
+      { year: 2023, id: "archived", mode: "ok", period: "year_end" },
+    ],
+    responses: [],
+  });
+  await ask("import_journal", { archive });
+  assert.equal(
+    (await ask("get_review", { review_id: "archived" })).review.year,
+    2023,
+  );
+  const exported = await ask("export_journal");
+  assert.ok(
+    exported.rating_context.length &&
+      exported.assessments.length &&
+      exported.compass.plan.days.length,
+  );
+  const { tools } = await agent.listTools();
+  for (const [capability, name] of Object.entries(capabilities)) {
+    assert.ok(
+      tools.some((t) => t.name === name),
+      capability + " needs an MCP tool",
+    );
+    assert.ok(used.has(name), name + " must succeed through /api/mcp");
+  }
+  assert.equal(new Set(additional).size, additional.length);
+  for (const path of ["review-data", "coaching-records"])
+    await ownerRequest(null, path, undefined, 401);
+  for (const path of [
+    "rating-context",
+    "review-sources",
+    "review-evidence",
+    "agent-review",
+    "run-assessment",
+  ]) {
+    await ownerRequest(null, path, {}, 401);
+    assert.equal(
+      (await session(owner, path, {}, "https://wrong.test")).status,
+      403,
+    );
+  }
+});

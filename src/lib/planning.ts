@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { coachingRecords } from "./agent/coaching";
 import { randomUUID } from "node:crypto";
 import { Failure, journal } from "./database";
 import type { Journal } from "./journal";
@@ -253,6 +254,7 @@ export function checkRevision(state: State, rev: unknown) {
     );
 }
 type Change = { revision: number } & (
+  | { kind: "proposal" }
   | { kind: "purpose"; value: string }
   | { kind: "consent"; value: boolean }
   | { kind: "aim"; value: Plan["aims"][number] }
@@ -322,6 +324,10 @@ export async function changePlan(
           const data = await journal(db, uid).read();
           for (const a of journalAnswers(data as unknown as Journal, true))
             known.add(a.id);
+        }
+        if (ids.some((id) => id.startsWith("coach:"))) {
+          for (const r of await coachingRecords(db, uid))
+            known.add("coach:" + r.id);
         }
         requireValid(
           ids.every((key) => known.has(key)),

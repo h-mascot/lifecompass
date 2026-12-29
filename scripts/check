@@ -74,5 +74,6 @@ fs.writeFileSync(process.argv[2], ts.transpileModule(fs.readFileSync("tests/v1/d
 JS
 NODE_PATH="$PWD/node_modules" INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs tests/import.mjs tests/upgrade-v2.mjs tests/coach-v2.mjs tests/planning-v2.mjs
 node --test tests/mcp.mjs
+node --test tests/agent-v2.mjs
 node tests/browser.mjs
 node tests/browser-v2.mjs

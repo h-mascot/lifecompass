@@ -1,12 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
 
-const permissions = {
-  "reviews:read": "Read and export reviews",
-  "reviews:write": "Create reviews and save answers",
-  "coaching:read": "Read coaching records",
-  "coaching:append": "Add coaching records",
-};
+import { permissions } from "@/lib/agent/permissions.mjs";
 type Access = {
   tokens: {
     id: string;

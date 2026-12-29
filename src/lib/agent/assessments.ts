@@ -1,0 +1,408 @@
+import type { PoolClient } from "pg";
+import { z } from "zod";
+import { Failure } from "../database";
+import { getQuestionsForMode } from "../questions";
+import { LIFE_AREAS } from "../types";
+import { performanceQuestions, sources } from "../review-options";
+import { reviewFields, reviewId, answerType } from "./reviews";
+import { tool } from "./tool";
+import { readPlan } from "../planning";
+import { assessEvidence } from "../coach/model.mjs";
+import { limit } from "../auth";
+import { contexts } from "./context";
+
+const year = reviewFields.year;
+const source = z.enum(Object.keys(sources));
+const text = z.string().trim().min(1);
+const agentName = text.max(80).regex(/^[^\p{Cc}]+$/u);
+const rating = z.int().min(1).max(10);
+const citation = z.strictObject({
+  source,
+  reference: text.max(250),
+  excerpt: text.max(2000),
+});
+const target = {
+  year,
+  review_id: reviewId.optional(),
+  agent_name: agentName.optional(),
+};
+const slot = {
+  ...target,
+  question_id: text.max(80),
+  area_id: z.enum(LIFE_AREAS.map((a) => a.id)).optional(),
+  revises: z.uuid().optional(),
+};
+const submission = z.strictObject({
+  ...slot,
+  answer: z
+    .union([
+      text,
+      rating,
+      z.array(text).min(1).max(50),
+      z.record(z.string(), text),
+    ])
+    .nullable(),
+  reasoning: text.max(2000),
+  citations: z.array(citation).max(8),
+});
+type Submission = z.infer<typeof submission>;
+type Slot = z.infer<ReturnType<typeof slotSchema>>;
+function slotSchema() {
+  return z.strictObject(slot);
+}
+const performanceInput = z.strictObject({
+  year,
+  agent_name: agentName,
+  answers: z
+    .strictObject({
+      delivery: text.max(2000).optional(),
+      judgment: text.max(2000).optional(),
+      reliability: rating.optional(),
+      mandate: text.max(2000).optional(),
+    })
+    .refine((v) => Object.keys(v).length > 0),
+});
+const sourceInput = z.strictObject({ source, enabled: z.boolean() });
+const evidenceInput = z.strictObject({ year, source, excerpt: text.max(2000) });
+
+function parse<T extends z.ZodType>(schema: T, raw: unknown) {
+  const r = schema.safeParse(raw);
+  if (!r.success) throw new Failure(400, "Check the review fields");
+  return r.data;
+}
+export async function changeSource(db: PoolClient, uid: string, body: unknown) {
+  const { source, enabled } = parse(sourceInput, body);
+  await db.query(
+    `insert into review_sources(user_id,source,enabled) values($1,$2,$3)
+ on conflict(user_id,source) do update set enabled=excluded.enabled`,
+    [uid, source, enabled],
+  );
+  return { enabled };
+}
+async function activeSources(
+  db: PoolClient,
+  uid: string,
+  lock = false,
+): Promise<string[]> {
+  const records = await db.query(
+    "select source from review_sources where user_id=$1 and enabled order by source" +
+      (lock ? " for share" : ""),
+    [uid],
+  );
+  return records.rows.map((r) => r.source);
+}
+export async function supplyEvidence(
+  db: PoolClient,
+  uid: string,
+  body: unknown,
+) {
+  const b = parse(evidenceInput, body);
+  if (!(await activeSources(db, uid, true)).includes(b.source))
+    throw new Failure(403, "Source is disabled");
+  await db.query(
+    `insert into review_evidence(user_id,source,year,excerpt) values($1,$2,$3,$4)
+ on conflict(user_id,source,year) do update set excerpt=excluded.excerpt`,
+    [uid, b.source, b.year, b.excerpt],
+  );
+  return { saved: true };
+}
+export async function savePerformance(
+  db: PoolClient,
+  uid: string,
+  body: unknown,
+) {
+  const b = parse(performanceInput, body);
+  await db.query(
+    `insert into agent_reviews as r(user_id,year,agent_name,answers) values($1,$2,$3,$4)
+ on conflict(user_id,year,agent_name) do update set answers=r.answers || excluded.answers`,
+    [uid, b.year, b.agent_name, b.answers],
+  );
+  return { saved: true };
+}
+async function questions(
+  db: PoolClient,
+  uid: string,
+  b: Pick<Slot, "year" | "review_id" | "agent_name">,
+) {
+  if (!!b.review_id === !!b.agent_name)
+    throw new Failure(400, "Specify a review or an agent");
+  if (b.agent_name) return performanceQuestions;
+  const { rows } = await db.query(
+    "select mode from reflections where user_id=$1 and year=$2 and id=$3 for share",
+    [uid, b.year, b.review_id],
+  );
+  if (!rows.length) throw new Failure(404, "Review unavailable");
+  return getQuestionsForMode(rows[0].mode);
+}
+async function question(db: PoolClient, uid: string, b: Slot) {
+  const q = (await questions(db, uid, b)).find((q) => q.id === b.question_id);
+  if (!q || Boolean(b.area_id) !== (!b.agent_name && q.type === "rating"))
+    throw new Failure(400, "Check question and area");
+  return q;
+}
+const fields =
+  "id,year,review_id,agent_name,question_id,area_id,author,token_id is null as built_in,independent,answer,reasoning,citations,revision,revises,committed_at";
+export async function assessments(db: PoolClient, uid: string, y?: number) {
+  return (
+    await db.query(
+      `select ${fields} from assessments where user_id=$1 and ($2::int is null or year=$2) order by committed_at desc,id`,
+      [uid, y],
+    )
+  ).rows;
+}
+export async function performance(db: PoolClient, uid: string, y?: number) {
+  return (
+    await db.query(
+      "select year,agent_name,answers from agent_reviews where user_id=$1 and ($2::int is null or year=$2) order by year desc,agent_name",
+      [uid, y],
+    )
+  ).rows;
+}
+export async function reviewData(db: PoolClient, uid: string) {
+  const enabled = await activeSources(db, uid);
+  return {
+    contexts: await contexts(db, uid),
+    assessments: await assessments(db, uid),
+    performance: await performance(db, uid),
+    sources: Object.keys(sources).map((source) => ({
+      source,
+      enabled: enabled.includes(source),
+    })),
+    evidence: (
+      await db.query(
+        "select source,year,excerpt from review_evidence where user_id=$1 and source=any($2::text[]) order by year,source",
+        [uid, enabled],
+      )
+    ).rows,
+  };
+}
+// Use the stable agent identity as well as the credential. Rotating a token
+// cannot erase an earlier read. A broad search/export taints all reviews.
+export async function priorRead(
+  db: PoolClient,
+  uid: string,
+  token: string,
+  agent: string,
+) {
+  const r = await db.query(
+    `select 1 from agent_activity where user_id=$1 and (token_id=$2 or agent=$3)
+ and outcome='ok' and tool=any($4::text[]) limit 1`,
+    [
+      uid,
+      token,
+      agent,
+      [
+        "get_review",
+        "search_answers",
+        "export_journal",
+        "get_rating_context",
+        "get_insights",
+        "get_plan",
+        "get_period_review",
+        "check_alignment",
+        "check_drift",
+        "get_recommendations",
+        "list_agent_reviews",
+        "get_assessments",
+      ],
+    ],
+  );
+  return !!r.rowCount;
+}
+async function commit(
+  db: PoolClient,
+  uid: string,
+  b: Submission,
+  author: string,
+  token: string | null,
+  independent: boolean,
+) {
+  const q = await question(db, uid, b);
+  const enabled = await activeSources(db, uid, true);
+  if (b.citations.some((c) => !enabled.includes(c.source)))
+    throw new Failure(403, "Source is disabled");
+  const answer = b.citations.length ? b.answer : null;
+  if (answer !== null) {
+    const valid =
+      q.type === "rating" ? rating : "modes" in q ? answerType(q) : text;
+    parse(valid, answer);
+  }
+  const reasoning =
+    answer === null ? "Missing evidence. No score." : b.reasoning;
+  if (b.agent_name)
+    await db.query(
+      "insert into agent_reviews(user_id,year,agent_name) values($1,$2,$3) on conflict do nothing",
+      [uid, b.year, b.agent_name],
+    );
+  const keys = [
+    uid,
+    b.year,
+    b.review_id ?? null,
+    b.agent_name ?? null,
+    b.question_id,
+    b.area_id ?? null,
+    author,
+    token,
+  ];
+  const previous = (
+    await db.query(
+      `select id,revision,independent from assessments where user_id=$1 and year=$2
+ and review_id is not distinct from $3 and agent_name is not distinct from $4 and question_id=$5
+ and area_id is not distinct from $6 and author=$7 and (token_id is null)=($8::uuid is null)
+ order by revision desc limit 1`,
+      keys,
+    )
+  ).rows[0];
+  if (previous?.id !== b.revises)
+    throw new Failure(
+      409,
+      "Commit already exists or revision is stale. Supply the latest ID as revises.",
+    );
+  const row = await db.query(
+    `insert into assessments(user_id,year,review_id,agent_name,question_id,area_id,author,token_id,
+ independent,answer,reasoning,citations,revision,revises) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+ on conflict do nothing returning ${fields}`,
+    [
+      ...keys,
+      independent && previous?.independent !== false,
+      answer === null ? null : JSON.stringify(answer),
+      reasoning,
+      JSON.stringify(b.citations),
+      (previous?.revision ?? 0) + 1,
+      b.revises,
+    ],
+  );
+  if (!row.rowCount)
+    throw new Failure(409, "Another assessment committed first");
+  return row.rows[0];
+}
+export async function builtIn(
+  db: PoolClient,
+  uid: string,
+  body: unknown,
+  independent = true,
+) {
+  const b = parse(slotSchema(), body);
+  const q = await question(db, uid, b);
+  const { optIn, configured } = await readPlan(db, uid, true);
+  if (!optIn || !configured)
+    throw new Failure(403, "Enable model coaching in Coach first");
+  const enabled = await activeSources(db, uid, true);
+  const evidence = (
+    await db.query(
+      "select source,excerpt from review_evidence where user_id=$1 and year=$2 and source=any($3::text[]) order by source",
+      [uid, b.year, enabled],
+    )
+  ).rows;
+  let result: unknown = { answer: null, sources: [], reasoning: "No evidence" };
+  if (evidence.length) {
+    await limit("coach:" + uid, 40, db);
+    try {
+      result = await assessEvidence({
+        year: b.year,
+        agent: b.agent_name,
+        prompt: q.prompt,
+        type: q.type,
+        area: b.area_id,
+        evidence,
+      });
+    } catch {
+      throw new Failure(502, "Assessment unavailable. Try again later.");
+    }
+  }
+  const model = parse(
+    z.strictObject({
+      answer: submission.shape.answer,
+      reasoning: text.max(2000),
+      sources: z.array(source).max(8),
+    }),
+    result,
+  );
+  const citations = model.sources.map((s) => {
+    const row = evidence.find((r) => r.source === s);
+    if (!row) throw new Failure(400, "Unverified source");
+    return {
+      source: s,
+      reference: "Owner evidence " + b.year,
+      excerpt: row.excerpt,
+    };
+  });
+  return commit(
+    db,
+    uid,
+    { ...b, answer: model.answer, reasoning: model.reasoning, citations },
+    "Built-in coach",
+    null,
+    independent,
+  );
+}
+
+export const assessmentTools = [
+  tool(
+    "assessment_brief",
+    "assessment:submit",
+    "Blind prompts and enabled source names. Specify review_id or agent_name.",
+    z.strictObject(target),
+    async ({ db, user_id }, b) => ({
+      questions: await questions(db, user_id, b),
+      areas: LIFE_AREAS,
+      sources: await activeSources(db, user_id),
+    }),
+  ),
+  tool(
+    "submit_assessment",
+    "assessment:submit",
+    "Commit one blind answer or gap. For a life rating supply area_id. For performance use agent_name. Revisions require revises.",
+    submission,
+    async ({ db, user_id, id, agent, targets }, b) => {
+      const assessment = await commit(
+        db,
+        user_id,
+        b,
+        agent,
+        id,
+        !(await priorRead(db, user_id, id, agent)),
+      );
+      targets.push(assessment.id);
+      return { assessment };
+    },
+  ),
+  tool(
+    "run_assessment",
+    "assessment:run",
+    "Ask the built-in coach using enabled owner evidence only.",
+    slotSchema(),
+    async ({ db, user_id, agent, id, targets }, b) => {
+      const assessment = await builtIn(
+        db,
+        user_id,
+        b,
+        !(await priorRead(db, user_id, id, agent)),
+      );
+      targets.push(assessment.id);
+      return { assessment };
+    },
+  ),
+  tool(
+    "get_assessments",
+    "assessment:read",
+    "Read committed assessments with revision history.",
+    z.strictObject({ year }),
+    async ({ db, user_id }, b) => ({
+      assessments: await assessments(db, user_id, b.year),
+    }),
+  ),
+  tool(
+    "list_agent_reviews",
+    "assessment:read",
+    "Year overview, human performance answers, assessor responses and performance prompts.",
+    z.strictObject({ year }),
+    async ({ db, user_id }, b) => ({
+      questions: performanceQuestions,
+      reviews: await performance(db, user_id, b.year),
+      assessments: (await assessments(db, user_id, b.year)).filter(
+        (a) => a.agent_name,
+      ),
+    }),
+  ),
+];

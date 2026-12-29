@@ -79,160 +79,37 @@ This JSON object maps each tool name to its complete `inputSchema` from `tools/l
 
 ```json
 {
-  "list_questions": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {"mode": {"type": "string", "enum": ["quick", "ok", "deep"]}},
-    "additionalProperties": false
-  },
-  "list_reviews": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {},
-    "additionalProperties": false
-  },
-  "get_review": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {"review_id": {"type": "string", "minLength": 1, "maxLength": 256}},
-    "required": ["review_id"],
-    "additionalProperties": false
-  },
-  "create_review": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "year": {"type": "integer", "minimum": 1, "maximum": 9999},
-      "period": {"type": "string", "enum": ["q1", "mid_year", "year_end"]},
-      "mode": {"type": "string", "enum": ["quick", "ok", "deep"]}
-    },
-    "required": ["year", "period", "mode"],
-    "additionalProperties": false
-  },
-  "save_answers": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "review_id": {"type": "string", "minLength": 1, "maxLength": 256},
-      "answers": {
-        "type": "object",
-        "properties": {
-          "calendar": {
-            "type": "object",
-            "properties": {
-              "January": {"type": "string"},
-              "February": {"type": "string"},
-              "March": {"type": "string"},
-              "April": {"type": "string"},
-              "May": {"type": "string"},
-              "June": {"type": "string"},
-              "July": {"type": "string"},
-              "August": {"type": "string"},
-              "September": {"type": "string"},
-              "October": {"type": "string"},
-              "November": {"type": "string"},
-              "December": {"type": "string"}
-            },
-            "additionalProperties": false,
-            "minProperties": 1
-          },
-          "year_title": {"type": "string"},
-          "three_words": {"minItems": 1, "maxItems": 3, "type": "array", "items": {"type": "string"}},
-          "best_moments": {"type": "string"},
-          "accomplishments": {"minItems": 1, "maxItems": 3, "type": "array", "items": {"type": "string"}},
-          "challenges": {"minItems": 1, "maxItems": 3, "type": "array", "items": {"type": "string"}},
-          "important_people": {"minItems": 1, "maxItems": 3, "type": "array", "items": {"type": "string"}},
-          "wisest_decisions": {"minItems": 1, "maxItems": 3, "type": "array", "items": {"type": "string"}},
-          "lessons": {"minItems": 1, "maxItems": 3, "type": "array", "items": {"type": "string"}},
-          "gratitude": {"type": "string"},
-          "life_areas_past": {
-            "type": "object",
-            "properties": {
-              "personal_growth": {"type": "integer", "minimum": 1, "maximum": 10},
-              "work_career": {"type": "integer", "minimum": 1, "maximum": 10},
-              "health_fitness": {"type": "integer", "minimum": 1, "maximum": 10},
-              "relationships": {"type": "integer", "minimum": 1, "maximum": 10},
-              "fun_recreation": {"type": "integer", "minimum": 1, "maximum": 10},
-              "finances": {"type": "integer", "minimum": 1, "maximum": 10},
-              "spirituality": {"type": "integer", "minimum": 1, "maximum": 10}
-            },
-            "additionalProperties": false,
-            "minProperties": 1
-          },
-          "forgiveness": {"type": "string"},
-          "letting_go": {"type": "string"},
-          "daydream": {"type": "string"},
-          "dreams": {"minItems": 1, "maxItems": 3, "type": "array", "items": {"type": "string"}},
-          "word_of_year": {"type": "string", "pattern": "^\\S+$"},
-          "special_because": {"type": "string"},
-          "self_advice": {"type": "string"},
-          "life_area_goals": {"minItems": 1, "maxItems": 7, "type": "array", "items": {"type": "string"}},
-          "secret_wish": {"type": "string"},
-          "commitment": {"type": "string"}
-        },
-        "additionalProperties": false,
-        "minProperties": 1
-      },
-      "overwrite": {"type": "boolean"}
-    },
-    "required": ["review_id", "answers"],
-    "additionalProperties": false
-  },
-  "search_answers": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "year": {"type": "integer", "minimum": 1, "maximum": 9999},
-      "period": {"type": "string", "enum": ["q1", "mid_year", "year_end"]},
-      "mode": {"type": "string", "enum": ["quick", "ok", "deep"]},
-      "q": {"type": "string", "maxLength": 500, "pattern": "\\S"}
-    },
-    "required": ["q"],
-    "additionalProperties": false
-  },
-  "export_journal": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {},
-    "additionalProperties": false
-  },
-  "append_coaching_record": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "kind": {"type": "string", "enum": ["commitment", "session_note", "follow_up", "proposed_plan"]},
-      "occurred_on": {
-        "type": "string",
-        "format": "date",
-        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
-      },
-      "due_on": {
-        "type": "string",
-        "format": "date",
-        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
-      },
-      "title": {"type": "string", "maxLength": 300, "pattern": "\\S"},
-      "body": {"type": "string", "pattern": "\\S"},
-      "source": {"type": "string", "maxLength": 500, "pattern": "\\S"},
-      "relates_to": {
-        "maxItems": 50,
-        "type": "array",
-        "items": {
-          "type": "string",
-          "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-        }
-      },
-      "external_id": {"type": "string", "maxLength": 200, "pattern": "\\S"}
-    },
-    "required": ["kind", "occurred_on", "title", "body", "source"],
-    "additionalProperties": false
-  },
-  "list_coaching_records": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {},
-    "additionalProperties": false
-  }
+  "get_plan": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{},"additionalProperties":false},
+  "set_purpose": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"revision":{"type":"integer","minimum":0,"maximum":9007199254740991},"value":{"type":"string"}},"required":["revision","value"],"additionalProperties":false},
+  "save_aim": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"revision":{"type":"integer","minimum":0,"maximum":9007199254740991},"value":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"why":{"type":"string"},"area":{"type":"string","enum":["work","health","family","craft","money","community","other"]},"horizon":{"type":"string","format":"date","pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"}},"required":["title","why","area","horizon"],"additionalProperties":false}},"required":["revision","value"],"additionalProperties":false},
+  "save_goal": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"revision":{"type":"integer","minimum":0,"maximum":9007199254740991},"value":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"measure":{"type":"string"},"level":{"type":"string","enum":["year","quarter"]},"period":{"type":"string","pattern":"^\\d{4}(-Q[1-4])?$"},"aimId":{"type":"string"},"parentId":{"type":["string","null"]},"targetPerWeek":{"anyOf":[{"type":"integer","minimum":1,"maximum":7},{"type":"null"}]}},"required":["title","measure","level","period","aimId","parentId","targetPerWeek"],"additionalProperties":false}},"required":["revision","value"],"additionalProperties":false},
+  "save_daily_review": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"revision":{"type":"integer","minimum":0,"maximum":9007199254740991},"value":{"type":"object","properties":{"date":{"type":"string","format":"date","pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"},"did":{"type":"string"},"note":{"type":"string"},"goalIds":{"type":"array","items":{"type":"string"}},"energy":{"anyOf":[{"type":"integer","minimum":1,"maximum":5},{"type":"null"}]}},"required":["date","did","note","goalIds","energy"],"additionalProperties":false}},"required":["revision","value"],"additionalProperties":false},
+  "save_period_review": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"revision":{"type":"integer","minimum":0,"maximum":9007199254740991},"value":{"type":"object","properties":{"period":{"type":"string","pattern":"^\\d{4}(-Q[1-4])?$"},"reflection":{"type":"string"},"next":{"type":"string"}},"required":["period","reflection","next"],"additionalProperties":false}},"required":["revision","value"],"additionalProperties":false},
+  "get_period_review": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"period":{"type":"string","pattern":"^\\d{4}(-Q[1-4])?$"}},"required":["period"],"additionalProperties":false},
+  "check_alignment": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"revision":{"type":"integer","minimum":0,"maximum":9007199254740991},"today":{"type":"string","format":"date","pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"},"proposal":{"type":"string"}},"required":["revision","today","proposal"],"additionalProperties":false},
+  "check_drift": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"revision":{"type":"integer","minimum":0,"maximum":9007199254740991},"today":{"type":"string","format":"date","pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"}},"required":["revision","today"],"additionalProperties":false},
+  "get_recommendations": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"revision":{"type":"integer","minimum":0,"maximum":9007199254740991},"today":{"type":"string","format":"date","pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"}},"required":["revision","today"],"additionalProperties":false},
+  "save_recommendation": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"revision":{"type":"integer","minimum":0,"maximum":9007199254740991},"value":{"type":"object","properties":{"date":{"type":"string","format":"date","pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"},"status":{"type":"string","enum":["accepted","dismissed","done"]},"text":{"type":"string"},"nextStep":{"type":"string"},"evidence":{"minItems":1,"type":"array","items":{"type":"string"}}},"required":["date","status","text","nextStep","evidence"],"additionalProperties":false}},"required":["revision","value"],"additionalProperties":false},
+  "get_rating_context": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999},"question_id":{"type":"string","enum":["life_areas_past"]},"area_id":{"type":"string","enum":["personal_growth","work_career","health_fitness","relationships","fun_recreation","finances","spirituality"]}},"required":["year"],"additionalProperties":false},
+  "save_rating_context": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999},"question_id":{"type":"string","enum":["life_areas_past"]},"area_id":{"type":"string","enum":["personal_growth","work_career","health_fitness","relationships","fun_recreation","finances","spirituality"]},"context":{"type":"string","maxLength":4000}},"required":["year","question_id","area_id","context"],"additionalProperties":false},
+  "import_rating_context": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999},"question_id":{"type":"string","enum":["life_areas_past"]},"review_id":{"type":"string","minLength":1,"maxLength":256},"overwrite":{"type":"boolean"},"data":{"type":"object","properties":{"personal_growth":{"type":"string","maxLength":4000},"work_career":{"type":"string","maxLength":4000},"health_fitness":{"type":"string","maxLength":4000},"relationships":{"type":"string","maxLength":4000},"fun_recreation":{"type":"string","maxLength":4000},"finances":{"type":"string","maxLength":4000},"spirituality":{"type":"string","maxLength":4000},"three_words_extra":{"maxItems":50,"type":"array","items":{"type":"string","minLength":1,"maxLength":2000}},"accomplishments_extra":{"maxItems":50,"type":"array","items":{"type":"string","minLength":1,"maxLength":2000}},"challenges_extra":{"maxItems":50,"type":"array","items":{"type":"string","minLength":1,"maxLength":2000}},"important_people_extra":{"maxItems":50,"type":"array","items":{"type":"string","minLength":1,"maxLength":2000}},"wisest_decisions_extra":{"maxItems":50,"type":"array","items":{"type":"string","minLength":1,"maxLength":2000}},"lessons_extra":{"maxItems":50,"type":"array","items":{"type":"string","minLength":1,"maxLength":2000}},"dreams_extra":{"maxItems":50,"type":"array","items":{"type":"string","minLength":1,"maxLength":2000}},"life_area_goals_extra":{"maxItems":50,"type":"array","items":{"type":"string","minLength":1,"maxLength":2000}}},"additionalProperties":false}},"required":["year","data"],"additionalProperties":false},
+  "assessment_brief": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999},"review_id":{"type":"string","minLength":1,"maxLength":256},"agent_name":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[^\\p{Cc}]+$"}},"required":["year"],"additionalProperties":false},
+  "submit_assessment": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999},"review_id":{"type":"string","minLength":1,"maxLength":256},"agent_name":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[^\\p{Cc}]+$"},"question_id":{"type":"string","minLength":1,"maxLength":80},"area_id":{"type":"string","enum":["personal_growth","work_career","health_fitness","relationships","fun_recreation","finances","spirituality"]},"revises":{"type":"string","format":"uuid","pattern":"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"},"answer":{"anyOf":[{"anyOf":[{"type":"string","minLength":1},{"type":"integer","minimum":1,"maximum":10},{"minItems":1,"maxItems":50,"type":"array","items":{"type":"string","minLength":1}},{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"string","minLength":1}}]},{"type":"null"}]},"reasoning":{"type":"string","minLength":1,"maxLength":2000},"citations":{"maxItems":8,"type":"array","items":{"type":"object","properties":{"source":{"type":"string","enum":["slack","chat","memory","performance","coaching","goals","achievements"]},"reference":{"type":"string","minLength":1,"maxLength":250},"excerpt":{"type":"string","minLength":1,"maxLength":2000}},"required":["source","reference","excerpt"],"additionalProperties":false}}},"required":["year","question_id","answer","reasoning","citations"],"additionalProperties":false},
+  "run_assessment": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999},"review_id":{"type":"string","minLength":1,"maxLength":256},"agent_name":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[^\\p{Cc}]+$"},"question_id":{"type":"string","minLength":1,"maxLength":80},"area_id":{"type":"string","enum":["personal_growth","work_career","health_fitness","relationships","fun_recreation","finances","spirituality"]},"revises":{"type":"string","format":"uuid","pattern":"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"}},"required":["year","question_id"],"additionalProperties":false},
+  "get_assessments": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999}},"required":["year"],"additionalProperties":false},
+  "list_agent_reviews": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999}},"required":["year"],"additionalProperties":false},
+  "get_insights": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999}},"required":["year"],"additionalProperties":false},
+  "finish_review": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"review_id":{"type":"string","minLength":1,"maxLength":256}},"required":["review_id"],"additionalProperties":false},
+  "upgrade_review": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"review_id":{"type":"string","minLength":1,"maxLength":256},"mode":{"type":"string","enum":["ok","deep"]}},"required":["review_id","mode"],"additionalProperties":false},
+  "import_journal": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"archive":{"type":"string","minLength":1}},"required":["archive"],"additionalProperties":false},
+  "list_questions": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"mode":{"type":"string","enum":["quick","ok","deep"]}},"additionalProperties":false},
+  "list_reviews": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{},"additionalProperties":false},
+  "get_review": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"review_id":{"type":"string","minLength":1,"maxLength":256}},"required":["review_id"],"additionalProperties":false},
+  "create_review": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999},"period":{"type":"string","enum":["q1","mid_year","year_end"]},"mode":{"type":"string","enum":["quick","ok","deep"]}},"required":["year","period","mode"],"additionalProperties":false},
+  "save_answers": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"review_id":{"type":"string","minLength":1,"maxLength":256},"answers":{"type":"object","properties":{"calendar":{"type":"object","properties":{"January":{"type":"string"},"February":{"type":"string"},"March":{"type":"string"},"April":{"type":"string"},"May":{"type":"string"},"June":{"type":"string"},"July":{"type":"string"},"August":{"type":"string"},"September":{"type":"string"},"October":{"type":"string"},"November":{"type":"string"},"December":{"type":"string"}},"additionalProperties":false,"minProperties":1},"year_title":{"type":"string"},"three_words":{"minItems":1,"maxItems":50,"type":"array","items":{"type":"string"}},"best_moments":{"type":"string"},"accomplishments":{"minItems":1,"maxItems":50,"type":"array","items":{"type":"string"}},"challenges":{"minItems":1,"maxItems":50,"type":"array","items":{"type":"string"}},"important_people":{"minItems":1,"maxItems":50,"type":"array","items":{"type":"string"}},"wisest_decisions":{"minItems":1,"maxItems":50,"type":"array","items":{"type":"string"}},"lessons":{"minItems":1,"maxItems":50,"type":"array","items":{"type":"string"}},"gratitude":{"type":"string"},"life_areas_past":{"type":"object","properties":{"personal_growth":{"type":"integer","minimum":1,"maximum":10},"work_career":{"type":"integer","minimum":1,"maximum":10},"health_fitness":{"type":"integer","minimum":1,"maximum":10},"relationships":{"type":"integer","minimum":1,"maximum":10},"fun_recreation":{"type":"integer","minimum":1,"maximum":10},"finances":{"type":"integer","minimum":1,"maximum":10},"spirituality":{"type":"integer","minimum":1,"maximum":10}},"additionalProperties":false,"minProperties":1},"forgiveness":{"type":"string"},"letting_go":{"type":"string"},"daydream":{"type":"string"},"dreams":{"minItems":1,"maxItems":50,"type":"array","items":{"type":"string"}},"word_of_year":{"type":"string","pattern":"^\\S+$"},"special_because":{"type":"string"},"self_advice":{"type":"string"},"life_area_goals":{"minItems":1,"maxItems":50,"type":"array","items":{"type":"string"}},"secret_wish":{"type":"string"},"commitment":{"type":"string"}},"additionalProperties":false,"minProperties":1},"overwrite":{"type":"boolean"}},"required":["review_id","answers"],"additionalProperties":false},
+  "search_answers": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"year":{"type":"integer","minimum":1,"maximum":9999},"period":{"type":"string","enum":["q1","mid_year","year_end"]},"mode":{"type":"string","enum":["quick","ok","deep"]},"q":{"type":"string","maxLength":500,"pattern":"\\S"}},"required":["q"],"additionalProperties":false},
+  "export_journal": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{},"additionalProperties":false},
+  "append_coaching_record": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"kind":{"type":"string","enum":["commitment","session_note","follow_up","proposed_plan"]},"occurred_on":{"type":"string","format":"date","pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"},"due_on":{"type":"string","format":"date","pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"},"title":{"type":"string","maxLength":300,"pattern":"\\S"},"body":{"type":"string","pattern":"\\S"},"source":{"type":"string","maxLength":500,"pattern":"\\S"},"relates_to":{"maxItems":50,"type":"array","items":{"type":"string","format":"uuid","pattern":"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"}},"external_id":{"type":"string","maxLength":200,"pattern":"\\S"}},"required":["kind","occurred_on","title","body","source"],"additionalProperties":false},
+  "list_coaching_records": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{},"additionalProperties":false}
 }
 ```

@@ -129,7 +129,19 @@ export function historyOf(plan: Plan, journal: Journal, today: string) {
     days,
     purpose,
     today,
-    v1Answers: [...answers, ...reviews],
+    v1Answers: [
+      ...answers,
+      ...reviews,
+      ...(journal.coaching_records ?? [])
+        .slice(0, 6)
+        .reverse()
+        .map((r) => ({
+          id: "coach:" + r.id,
+          year: Number(r.occurred_on.slice(0, 4)),
+          question: r.kind + " by " + r.author,
+          answer: [r.occurred_on, r.title, r.body, r.source].join(" · "),
+        })),
+    ],
     proposals: [],
   };
 }

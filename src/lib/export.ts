@@ -1,10 +1,14 @@
+import type { ReviewData } from "./review-options";
 import type { Plan } from "./plan";
 import { entries, display, Journal } from "./journal";
 import { QUESTIONS } from "./questions";
 import { PERIOD_INFO } from "./types";
 import type { CoachingRecord } from "./agent/coaching";
 export function markdown(
-  data: Journal & { coaching_records?: CoachingRecord[] },
+  data: Journal & {
+    coaching_records?: CoachingRecord[];
+    agent_review?: ReviewData;
+  },
   plan?: Plan,
 ) {
   return [
@@ -71,6 +75,38 @@ export function markdown(
           ...plan.decisions.map((d) =>
             [d.date, d.status, d.text, d.nextStep, ...d.evidence].join(" · "),
           ),
+        ]
+      : []),
+    ...(data.agent_review
+      ? [
+          "## Rating context",
+          ...data.agent_review.contexts.map((c) =>
+            [c.year, c.question_id, c.area_id, c.context].join(" · "),
+          ),
+          "## Agent performance",
+          ...data.agent_review.performance.map((r) =>
+            [r.year, r.agent_name, display(r.answers)].join(" · "),
+          ),
+          "## Assessments",
+          ...data.agent_review.assessments.map((a) =>
+            [
+              a.year,
+              a.review_id || a.agent_name,
+              a.question_id,
+              a.area_id,
+              a.author,
+              "Revision " + a.revision,
+              a.independent ? "Independent" : "Not independent",
+              display(a.answer),
+              a.reasoning,
+              display(a.citations),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          ),
+          "## Review sources",
+          display(data.agent_review.sources),
+          display(data.agent_review.evidence),
         ]
       : []),
     "## Achievements",

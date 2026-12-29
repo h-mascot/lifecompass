@@ -1,3 +1,4 @@
+import type { CoachingRecord } from "./agent/coaching";
 import type { Mode, ReflectionPeriod } from "./types";
 export type Entry = {
   id: string;
@@ -16,6 +17,7 @@ export type Answer = {
   value: unknown;
 };
 export type Journal = {
+  coaching_records?: CoachingRecord[];
   reflections: Entry[];
   responses: Answer[];
   achievements: { type: string }[];

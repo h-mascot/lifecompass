@@ -5,7 +5,7 @@ import { issueToken } from "./issue.mjs";
 
 export async function settings(db: PoolClient, user: string) {
   const tokens = await db.query(
-    `select id, agent, scopes, created_at, expires_at, revoked_at,
+    `select id, agent, coalesce(permissions,scopes) as scopes, created_at, expires_at, revoked_at,
             expires_at <= now() as expired
      from agent_tokens where user_id=$1 order by created_at desc`,
     [user],
