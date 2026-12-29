@@ -8,6 +8,7 @@ export function markdown(
   data: Journal & {
     coaching_records?: CoachingRecord[];
     answer_history?: unknown[];
+    value_history?: unknown[];
     agent_review?: ReviewData;
   },
   plan?: Plan,
@@ -117,6 +118,14 @@ export function markdown(
           "## Coaching records",
           ...data.coaching_records.map(({ title, body, ...metadata }) =>
             [`### ${title}`, body, display(metadata)].join("\n\n"),
+          ),
+        ]
+      : []),
+    ...(data.value_history?.length
+      ? [
+          "## Plan and context values replaced by agents",
+          ...data.value_history.map((row) =>
+            JSON.stringify(row, null, 2).replace(/^/gm, "    "),
           ),
         ]
       : []),

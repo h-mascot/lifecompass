@@ -540,3 +540,82 @@ test("archive, insights, completion, upgrade and parity between discovery and su
     );
   }
 });
+
+test("only the owner can recover plan and context replacements, including imports", async () => {
+  const writer = await issue(owner, scopes, "Archive editor");
+  const m = client(writer);
+  const before = await ownerRequest(owner, "export");
+  assert.ok(
+    before.value_history.some(
+      (h) => h.kind === "rating_context" && h.previous_value === synthetic,
+    ),
+  );
+  assert.ok(
+    before.value_history.some(
+      (h) => h.kind === "decisions" && h.previous_value.status === "accepted",
+    ),
+  );
+  const plan = structuredClone(before.compass.plan);
+  const previous = before.compass.plan;
+  plan.purpose = "Spend time outside";
+  plan.aims[0].why = "The weather";
+  for (const goal of plan.goals) goal.measure = "This week";
+  plan.days[0].did = "Swam";
+  for (const review of plan.reviews) review.next = "Friday";
+  plan.decisions[0].text = "Choose a route";
+  plan.proposals[0].reason = "Outside";
+  const archive = JSON.stringify({
+    reflections: [{ id: "historical", year: 2020, mode: "quick" }],
+    compass: { version: 2, plan },
+  });
+  await m.ok("import_journal", { archive });
+  await m.ok("import_journal", { archive });
+  await m.ok("save_rating_context", { ...key, context: "New context" });
+  const after = (await ownerRequest(owner, "export")).value_history;
+  const changes = after.slice(before.value_history.length);
+  const keys = {
+    aims: "id",
+    goals: "id",
+    days: "date",
+    reviews: "period",
+    decisions: "nextStep",
+    proposals: "proposalId",
+  };
+  const expected = [
+    ["purpose", {}, previous.purpose],
+    ["rating_context", key, "Edited"],
+  ];
+  for (const [kind, field] of Object.entries(keys)) {
+    for (const row of previous[kind]) {
+      if (kind !== "decisions" || row === previous.decisions[0])
+        expected.push([kind, { [field]: row[field] }, row]);
+    }
+  }
+  assert.equal(changes.length, expected.length);
+  for (const [kind, item, old] of expected) {
+    const h = changes.find(
+      (x) =>
+        x.kind === kind &&
+        Object.keys(item).every((k) => item[k] === x.item_key[k]),
+    );
+    assert.equal(h.token_id, writer.id);
+    assert.ok(Date.parse(h.replaced_at));
+    assert.deepEqual(h.previous_value, old);
+  }
+  await ownerRequest(owner, "rating-context", {
+    ...key,
+    context: "Owner edit",
+  });
+  assert.deepEqual((await ownerRequest(owner, "export")).value_history, after);
+  assert.match(
+    await (await session(owner, "export?format=md")).text(),
+    /Plan and context values replaced by agents/,
+  );
+  assert.deepEqual((await ownerRequest(other, "export")).value_history, []);
+  for (const archive of [
+    await m.ok("export_journal"),
+    await ownerRequest(owner, "journal"),
+    await m.ok("get_plan"),
+  ])
+    assert.ok(!("value_history" in archive));
+});

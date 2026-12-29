@@ -231,6 +231,13 @@ async function handle(
           [uid],
         )
       ).rows;
+      data.value_history = (
+        await db.query(
+          `select kind, item_key, previous_value, token_id, replaced_at
+           from agent_value_history where user_id=$1 order by id`,
+          [uid],
+        )
+      ).rows;
       const md = req.nextUrl.searchParams.get("format") === "md";
       return new NextResponse(
         md

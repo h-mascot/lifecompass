@@ -102,12 +102,26 @@ test("v1 journals survive both migration passes and still read, search, write an
   const before = await snapshot();
   assert.equal(before.length, 32);
   const exports = await Promise.all(journals.map((j) => j.read()));
+  // Existing MCP installations ran 010 before the v2 plan and review tables.
+  await apply(["db/migrations/010_agent_access.sql"]);
+  assert.equal(
+    (await db.query("select to_regclass('compass_plans') as name")).rows[0]
+      .name,
+    null,
+  );
+  assert.equal(
+    (await db.query("select count(*)::int as n from agent_tokens")).rows[0].n,
+    0,
+  );
   for (let pass = 1; pass <= 2; pass++) {
     await apply(migrations);
     assert.equal(
       (await db.query("select count(*)::int as n from compass_plans")).rows[0]
         .n,
       0,
+    );
+    await db.query(
+      "select 1 from agent_value_history, agent_answer_history limit 0",
     );
     assert.deepEqual(await snapshot(), before);
     assert.deepEqual(await Promise.all(journals.map((j) => j.read())), exports);
