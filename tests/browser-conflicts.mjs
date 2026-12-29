@@ -636,7 +636,7 @@ export async function verifyConflicts(
     );
 
     await nav(a, "History");
-    await a.locator(".entry").filter({ hasText: "Wrote to Sam." }).click();
+    await a.getByRole("button", { name: /Wrote to Sam\./ }).click();
     assert.equal(await field(a, "Review date").inputValue(), "2027-12-24");
     await nav(a, "Coach");
     await nav(a, "Today");

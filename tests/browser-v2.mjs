@@ -12,11 +12,12 @@ const shots = process.env.COMPASS_SHOTS;
 const base = process.env.BASE_URL;
 try {
   for (const width of [1280, 390]) {
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: { width, height: width === 390 ? 844 : 860 },
       colorScheme: "light",
       reducedMotion: "reduce",
     });
+    const page = await context.newPage();
     page.setDefaultTimeout(7000);
     // A fixed browser calendar keeps the seven logged days inside one quarter.
     await page.clock.setFixedTime(new Date("2026-12-29T12:00:00"));
@@ -376,7 +377,7 @@ try {
       assert.equal(await button("Check alignment").count(), 0);
       await click("Allow model coaching");
       await button("Ask the model").waitFor();
-      await verifyFailure(page.context());
+      await verifyFailure(context);
       await click("Ask the model");
       await text("Where you drifted").waitFor();
       await page
@@ -524,7 +525,7 @@ try {
       );
       throw e;
     } finally {
-      await page.close();
+      await context.close();
     }
   }
 } finally {
