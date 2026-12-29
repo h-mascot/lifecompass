@@ -1,3 +1,4 @@
+import { SourceSettings } from "./AgentReview";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
 
@@ -22,6 +23,7 @@ type Access = {
 };
 
 export default function AgentSettings() {
+  const [exclusive, setExclusive] = useState(false);
   const [access, setAccess] = useState<Access>();
   const [secret, show] = useState("");
   const [busy, setBusy] = useState(true);
@@ -47,8 +49,10 @@ export default function AgentSettings() {
     show("");
     try {
       const result = await api(action, body);
-      if (result.token) show(result.token);
-      else say("Token revoked");
+      if (result.token) {
+        show(result.token);
+        setExclusive(false);
+      } else say("Token revoked");
       await refresh();
     } catch (error) {
       say(String(error));
@@ -61,6 +65,7 @@ export default function AgentSettings() {
     <section className="no-print">
       <small>Settings</small>
       <h1>Agent access</h1>
+      {!secret && <SourceSettings />}
       {secret ? (
         <div className="panel">
           <h2>Save your token now</h2>
@@ -139,9 +144,31 @@ export default function AgentSettings() {
             </div>
             <fieldset>
               <legend>Permissions</legend>
+              <p className="muted">
+                Use a separate token for a blind assessor. It can read prompts
+                and submit evidence, but cannot read your answers.
+              </p>
               {Object.entries(permissions).map(([scope, label]) => (
                 <label className="row" key={scope} style={{ minHeight: 40 }}>
-                  <input type="checkbox" name="scope" value={scope} />
+                  <input
+                    type="checkbox"
+                    name="scope"
+                    value={scope}
+                    disabled={exclusive && scope !== "assessment:submit"}
+                    onChange={(e) => {
+                      if (scope === "assessment:submit") {
+                        setExclusive(e.currentTarget.checked);
+                        if (e.currentTarget.checked)
+                          e.currentTarget.form
+                            ?.querySelectorAll<HTMLInputElement>(
+                              'input[name="scope"]',
+                            )
+                            .forEach((box) => {
+                              if (box.value !== scope) box.checked = false;
+                            });
+                      }
+                    }}
+                  />
                   {label}
                 </label>
               ))}

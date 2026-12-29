@@ -77,3 +77,4 @@ node --test tests/mcp.mjs
 node --test tests/agent-v2.mjs
 node tests/browser.mjs
 node tests/browser-v2.mjs
+node tests/browser-agent.mjs

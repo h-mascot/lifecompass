@@ -1,3 +1,4 @@
+import { AgentPerformance } from "./AgentReview";
 import { useState } from "react";
 import { fields, fmt, type Workspace } from "./workspace";
 import { rollup, type Day, type Plan } from "@/lib/plan";
@@ -86,6 +87,7 @@ export function Reviews({
           );
         })}
       </div>
+      {yearly && <AgentPerformance year={Number(year)} key={year} />}
       <div className="spread">
         <div>
           <section className="panel">

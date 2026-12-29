@@ -1,3 +1,10 @@
+import { useState } from "react";
+import { Comparison, useReview } from "./AgentReview";
+import type { ReviewData } from "@/lib/review-options";
+type Annotations = {
+  notes: ReviewData["contexts"];
+  annotate: (note: ReviewData["contexts"][number]) => void;
+};
 import { Entry, display } from "@/lib/journal";
 import { getQuestionsForMode } from "@/lib/questions";
 import { LIFE_AREAS, MONTHS, Question } from "@/lib/types";
@@ -5,41 +12,98 @@ function Field({
   q,
   v,
   change,
-}: {
+  entry,
+  compare,
+  notes,
+  annotate,
+}: Annotations & {
+  entry: Entry;
+  compare: boolean;
   q: Question;
   v: unknown;
   change: (v: unknown) => void;
 }) {
-  if (q.type === "rating" || q.type === "calendar") {
+  const { data } = useReview();
+  if (q.type === "rating") {
+    const scores = (v || {}) as Record<string, number>;
+    return (
+      <>
+        {LIFE_AREAS.map(({ id, name }) => {
+          const value =
+            [...notes, ...data.contexts].find(
+              (n) =>
+                n.year === entry.year &&
+                n.question_id === q.id &&
+                n.area_id === id,
+            )?.context ?? "";
+          return (
+            <div
+              className={"ratingLine rule" + (compare ? " grid pair" : "")}
+              key={id}
+            >
+              <div>
+                <label className="between">
+                  {name}
+                  <select
+                    aria-label={name}
+                    value={scores[id] ?? ""}
+                    onChange={(e) =>
+                      change({ ...scores, [id]: Number(e.target.value) })
+                    }
+                  >
+                    <option disabled value="">
+                      Rate 1 to 10
+                    </option>
+                    {Array.from({ length: 10 }, (_, i) => (
+                      <option key={i}>{i + 1}</option>
+                    ))}
+                  </select>
+                </label>
+                <details>
+                  <summary>{value ? "View context" : "Add context"}</summary>
+                  <textarea
+                    aria-label={name + " context"}
+                    rows={3}
+                    maxLength={4000}
+                    placeholder="What shaped this score?"
+                    value={value}
+                    onChange={(e) =>
+                      annotate({
+                        year: entry.year,
+                        question_id: q.id,
+                        area_id: id,
+                        context: e.target.value,
+                      })
+                    }
+                  />
+                </details>
+              </div>
+              {compare && (
+                <Comparison
+                  year={entry.year}
+                  review_id={entry.id}
+                  question_id={q.id}
+                  area_id={id}
+                  human={scores[id]}
+                />
+              )}
+            </div>
+          );
+        })}
+      </>
+    );
+  }
+  if (q.type === "calendar") {
     const obj = (v || {}) as Record<string, string>;
     return (
       <>
-        {(q.type === "rating"
-          ? LIFE_AREAS
-          : MONTHS.map((name) => ({ id: name, name }))
-        ).map(({ id, name }) => (
-          <label key={id}>
+        {MONTHS.map((name) => (
+          <label key={name}>
             {name}
-            {q.type === "rating" ? (
-              <select
-                value={obj[id] ?? ""}
-                onChange={(e) =>
-                  change({ ...obj, [id]: Number(e.target.value) })
-                }
-              >
-                <option disabled value="">
-                  Rate 1 to 10
-                </option>
-                {Array.from({ length: 10 }, (_, i) => (
-                  <option key={i}>{i + 1}</option>
-                ))}
-              </select>
-            ) : (
-              <input
-                value={obj[id] ?? ""}
-                onChange={(e) => change({ ...obj, [id]: e.target.value })}
-              />
-            )}
+            <input
+              value={obj[name] ?? ""}
+              onChange={(e) => change({ ...obj, [name]: e.target.value })}
+            />
           </label>
         ))}
       </>
@@ -65,7 +129,9 @@ export default function Editor({
   busy,
   draft,
   edit,
-}: {
+  notes,
+  annotate,
+}: Annotations & {
   entry: Entry;
   rows: Entry[];
   focus: string;
@@ -74,6 +140,10 @@ export default function Editor({
   draft: Record<string, unknown>;
   edit: (key: string, value: unknown) => void;
 }) {
+  const { data, model, refresh } = useReview();
+  const [compare, toggle] = useState(
+    data.assessments.some((a) => a.review_id === entry.id),
+  );
   const questions = getQuestionsForMode(entry.mode);
 
   const prior = rows
@@ -106,23 +176,73 @@ export default function Editor({
         </h1>
         <span>{entry.progress}% saved</span>
       </div>
+      <div className="segments">
+        <button aria-pressed={!compare} onClick={() => toggle(false)}>
+          Human mode
+        </button>
+        <button
+          aria-pressed={compare}
+          onClick={() => {
+            toggle(true);
+            void refresh();
+          }}
+        >
+          Agent mode
+        </button>
+      </div>
+      {compare && (
+        <div className="panel">
+          <div className="between">
+            <h2>Compare assessments</h2>
+            <button onClick={refresh}>Refresh assessments</button>
+          </div>
+          <p>
+            Your answers stay separate. An assessor commits its view before
+            comparison. Choose evidence sources in Settings.
+            {!model
+              ? " Model coaching is off. You can still use an external assessor."
+              : ""}
+          </p>
+          <details>
+            <summary>Review ID for your assessor</summary>
+            <code>{entry.id}</code>
+          </details>
+        </div>
+      )}
       {questions.map((q, i) => (
-        <section className="grid panel" key={q.id} id={"q-" + q.id}>
+        <section
+          className={compare && q.type === "rating" ? "panel" : "grid panel"}
+          key={q.id}
+          id={"q-" + q.id}
+        >
           <div>
             <small>
               {i + 1} / {questions.length} · {q.section}
             </small>
             <h2>{q.title}</h2>
             <p>{q.prompt}</p>
+            {q.type === "list" && (
+              <p className="muted">
+                One item per line · Up to {q.listCount} items
+              </p>
+            )}
             <fieldset disabled={busy}>
               <Field
-                q={q}
+                {...{ q, entry, notes, annotate, compare }}
                 v={draft[q.id] ?? entry.answers[q.id]}
                 change={(v) => edit(q.id, v)}
               />
             </fieldset>
           </div>
-          {prior.length > 0 && (
+          {compare && q.type !== "rating" && (
+            <Comparison
+              year={entry.year}
+              review_id={entry.id}
+              question_id={q.id}
+              human={draft[q.id] ?? entry.answers[q.id]}
+            />
+          )}
+          {!compare && prior.length > 0 && (
             <details
               open={
                 focus === q.id ||

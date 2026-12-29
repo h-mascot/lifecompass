@@ -5,6 +5,7 @@ import { type Analysis, type Findings } from "@/lib/plan";
 
 export default function Coach({
   state,
+  journal,
   today,
   cite,
   save,
@@ -171,6 +172,25 @@ export default function Coach({
               </div>
             )}
           </section>
+          {!!journal.coaching_records?.length && (
+            <section className="panel">
+              <small>From your agents</small>
+              <h2>Coaching records</h2>
+              {journal.coaching_records.map((r) => (
+                <div className="rule" key={r.id}>
+                  <small>
+                    {r.author} · {fmt(r.occurred_on)}
+                  </small>
+                  <h3>{r.title}</h3>
+                  <p>{r.body}</p>
+                  <p className="muted">
+                    {r.kind.replaceAll("_", " ")} · {r.source}
+                    {r.due_on ? " · Due " + fmt(r.due_on) : ""}
+                  </p>
+                </div>
+              ))}
+            </section>
+          )}
           <section className="panel model">
             <small>
               <Icon name="Lock" /> Privacy
@@ -178,7 +198,7 @@ export default function Coach({
             <h3>Model coaching is {on ? "on" : "off"}</h3>
             <p>
               {configured
-                ? "When you ask the model or check a commitment, your purpose, plan, recent logs, selected answers, reviews and proposal are shared with the configured model. Ordinary daily saves stay local."
+                ? "When you ask the model or check a commitment, your purpose, plan, recent logs, selected answers, reviews, coaching records and proposal are shared with the configured model. Ordinary daily saves stay local."
                 : "This journal uses local rules. No model endpoint is configured."}
             </p>
             {(configured || optIn) && (

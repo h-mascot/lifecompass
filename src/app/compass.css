@@ -641,3 +641,51 @@ progress::-moz-progress-bar {
     padding: 0;
   }
 }
+.ratingLine label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ratingLine label select {
+  width: auto;
+  margin: 0;
+}
+.ratingLine details {
+  padding: 0;
+  background: transparent;
+}
+.ratingLine summary {
+  font-size: 0.87rem;
+}
+.comparison {
+  align-self: start;
+  background: var(--hint);
+  border-radius: 16px;
+  padding: 15px 18px;
+}
+.comparison p:last-child {
+  margin-bottom: 0;
+}
+.comparison details {
+  padding: 0;
+}
+.comparison .assessment + .assessment {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+}
+.comparison .difference {
+  display: inline-block;
+  margin-left: 12px;
+  color: var(--rust);
+  font-size: 0.88rem;
+  font-weight: 560;
+}
+.comparison .evidence summary {
+  min-height: 36px;
+  padding: 7px 0;
+}
+.comparison button {
+  margin-top: 6px;
+}

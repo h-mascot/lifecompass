@@ -36,6 +36,11 @@ export type Workspace = {
 
 export function citations(plan: Plan, journal: Journal) {
   const evidence = new Map<string, string>();
+  for (const r of journal.coaching_records ?? [])
+    evidence.set(
+      "coach:" + r.id,
+      [r.author, fmt(r.occurred_on), r.title, r.body, r.source].join(" · "),
+    );
   for (const a of plan.aims)
     evidence.set(a.id, "Aim · " + a.title + (a.why ? " · " + a.why : ""));
   for (const g of plan.goals)

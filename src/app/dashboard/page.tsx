@@ -1,4 +1,6 @@
 "use client";
+import { ReviewProvider } from "@/components/AgentReview";
+import type { ReviewData } from "@/lib/review-options";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
 import { display, entries, Answer, Journal } from "@/lib/journal";
@@ -27,7 +29,21 @@ export default function Dashboard() {
     [msg, say] = useState(""),
     [busy, lock] = useState(false);
   const [draft, updateDraft] = useState<Record<string, unknown>>({});
-  const dirty = Object.keys(draft).length > 0;
+  const [reviewData, setReviewData] = useState<ReviewData>();
+  const [notes, setNotes] = useState<ReviewData["contexts"]>([]);
+  async function refresh() {
+    setReviewData(await api("review-data"));
+  }
+  function annotate(note: ReviewData["contexts"][number]) {
+    setNotes((old) => [
+      ...old.filter(
+        (n) => n.question_id !== note.question_id || n.area_id !== note.area_id,
+      ),
+      note,
+    ]);
+    say("Unsaved changes");
+  }
+  const dirty = Object.keys(draft).length > 0 || !!notes.length;
   const [pending, setPending] = useState(false);
   function discard() {
     if (!pending) return true;
@@ -58,9 +74,15 @@ export default function Dashboard() {
   const [hits, results] = useState<Answer[]>(),
     [q, term] = useState("");
   useEffect(() => {
-    Promise.all([api("journal"), api("plan")])
-      .then(([j, s]) => {
-        set(j);
+    Promise.all([
+      api("journal"),
+      api("plan"),
+      api("review-data"),
+      api("coaching-records"),
+    ])
+      .then(([j, s, reviews, records]) => {
+        setReviewData(reviews);
+        set({ ...j, coaching_records: records });
         setState(s);
       })
       .catch((e) => say(String(e)));
@@ -83,12 +105,24 @@ export default function Dashboard() {
     lock(true);
     say("");
     try {
+      if (
+        (action === "save" || action === "upgrade") &&
+        notes.length &&
+        typeof body !== "string"
+      )
+        body = { ...body, contexts: notes };
       const result = await api(action, body);
       if (action === "logout") {
         location.replace("/auth");
         return;
       }
-      set(await api("journal"));
+      const [j, records] = await Promise.all([
+        api("journal"),
+        api("coaching-records"),
+        refresh(),
+      ]);
+      set({ ...j, coaching_records: records });
+      setNotes([]);
       if (action === "import") setState(await api("plan"));
       results(undefined);
       updateDraft({});
@@ -108,7 +142,7 @@ export default function Dashboard() {
       lock(false);
     }
   }
-  if (!data || !state)
+  if (!data || !state || !reviewData)
     return <p role="status">{msg || "Opening your journal…"}</p>;
   const all = entries(data);
   const previous = new Set(all.map((r) => r.upgraded_from));
@@ -140,234 +174,253 @@ export default function Dashboard() {
     </>
   );
   return (
-    <Frame {...{ tab, busy, leave }}>
-      <p className="status" role="status">
-        {msg}
-      </p>
-      {mainTabs.includes(tab) && (
-        <div
-          onChange={(event) => {
-            if ((event.target as HTMLElement).closest("form")) setPending(true);
-          }}
-        >
-          <Compass
-            {...{
-              state,
-              setState,
-              tab,
-              go,
-              journal: data,
-              busy,
-              lock,
-              say,
-              discard,
-              pending,
-              setPending,
+    <ReviewProvider
+      data={reviewData}
+      model={state.configured && state.optIn}
+      refresh={refresh}
+    >
+      <Frame {...{ tab, busy, leave }}>
+        <p className="status" role="status">
+          {msg}
+        </p>
+        {mainTabs.includes(tab) && (
+          <div
+            onChange={(event) => {
+              if ((event.target as HTMLElement).closest("form"))
+                setPending(true);
             }}
-          />
-        </div>
-      )}
-      {tab === "Settings" && <AgentSettings />}
-      {tab === "Timeline" && (
-        <>
-          <small>
-            Personal archive · {years.length}{" "}
-            {years.length === 1 ? "year" : "years"}
-          </small>
-          <h1>Your timeline</h1>
-        </>
-      )}
-      {tab === "Today" && <h2 className="journalTitle">Yearly journal</h2>}
-      {(tab === "Timeline" || tab === "Today") && (
-        <form
-          className="row panel"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!discard()) return;
-            submit(
-              "reflections",
-              Object.fromEntries(new FormData(e.currentTarget)),
-            );
-          }}
-        >
-          <input
-            name="year"
-            aria-label="Year"
-            type="number"
-            min="1"
-            required
-            defaultValue={new Date().getFullYear()}
-          />
-          {filters}
-          <button className="primary" disabled={busy}>
-            Start reflection
-          </button>
-        </form>
-      )}
-      {tab === "Timeline" && (
-        <>
-          {!years.length && (
-            <p>Choose a year to begin or import an existing journal.</p>
-          )}
-          {years.map((y) => (
-            <section key={y} className="year">
-              <h2>{y}</h2>
-              <div>
-                {all
-                  .filter((r) => r.year === y)
-                  .reverse()
-                  .map((r) => (
-                    <button
-                      className="entry"
-                      key={r.id}
-                      onClick={() => open(r.id)}
-                    >
-                      <strong>
-                        {r.period_label || PERIOD_INFO[r.period].name}
-                      </strong>{" "}
-                      · {r.mode} ·{" "}
-                      {previous.has(r.id)
-                        ? "Earlier version"
-                        : r.completed
-                          ? "Complete"
-                          : r.progress + "%"}
-                      <em>{display(r.answers.word_of_year)}</em>
-                    </button>
-                  ))}
-              </div>
-            </section>
-          ))}
-          <div className="row">
-            <a href="/api/export" download>
-              Export JSON
-            </a>
-            <a href="/api/export?format=md" download>
-              Export Markdown
-            </a>
+          >
+            <Compass
+              {...{
+                state,
+                setState,
+                tab,
+                go,
+                journal: data,
+                busy,
+                lock,
+                say,
+                discard,
+                pending,
+                setPending,
+              }}
+            />
           </div>
-          {data.achievements.map((a) => (
-            <p key={a.type}>✧ {a.type.replaceAll("_", " ")}</p>
-          ))}
-        </>
-      )}
-      {tab === "Write" && entry && (
-        <Editor
-          key={id}
-          {...{ entry, rows, focus, submit, busy, draft, edit }}
-        />
-      )}
-      {tab === "Insights" &&
-        (rows.length ? (
-          <Insights rows={rows} open={open} />
-        ) : (
-          <p>Write a reflection to see your annual report.</p>
-        ))}
-      {tab === "Search" && (
-        <>
-          <h1>Find a memory</h1>
+        )}
+        {tab === "Settings" && <AgentSettings />}
+        {tab === "Timeline" && (
+          <>
+            <small>
+              Personal archive · {years.length}{" "}
+              {years.length === 1 ? "year" : "years"}
+            </small>
+            <h1>Your timeline</h1>
+          </>
+        )}
+        {tab === "Today" && <h2 className="journalTitle">Yearly journal</h2>}
+        {(tab === "Timeline" || tab === "Today") && (
           <form
-            className="panel row"
-            onSubmit={async (e) => {
+            className="row panel"
+            onSubmit={(e) => {
               e.preventDefault();
-              const params = new URLSearchParams(
-                new FormData(e.currentTarget) as unknown as Record<
-                  string,
-                  string
-                >,
+              if (!discard()) return;
+              submit(
+                "reflections",
+                Object.fromEntries(new FormData(e.currentTarget)),
               );
-              try {
-                lock(true);
-                results(await api("search?" + params));
-                term(params.get("q")!);
-              } catch (err) {
-                say(String(err));
-              } finally {
-                lock(false);
-              }
             }}
           >
-            <input name="q" placeholder="Search answers" required />
-            <select aria-label="Year" name="year">
-              <option value="">Every year</option>
-              {years.map((y) => (
-                <option key={y}>{y}</option>
-              ))}
-            </select>
+            <input
+              name="year"
+              aria-label="Year"
+              type="number"
+              min="1"
+              required
+              defaultValue={new Date().getFullYear()}
+            />
             {filters}
-            <button disabled={busy} className="primary">
-              Find
-            </button>
-          </form>
-          {hits?.length === 0 && <p>No matching answers</p>}
-          {hits?.map((a, i) => (
-            <button
-              key={i}
-              className="entry"
-              onClick={() => open(a.reflection_id, a.question_id)}
-            >
-              {all.find((r) => r.id === a.reflection_id)?.year} ·{" "}
-              {a.question_id}
-              <p>{highlight(display(a.value), q)}</p>
-            </button>
-          ))}
-        </>
-      )}
-      {tab === "Import" && (
-        <section className="panel">
-          <h1>Bring your journal</h1>
-          <p>
-            Import one account from SQL, JSON or this browser. Matching answers
-            and plan entries will be updated. Model consent stays private to
-            this account. Export a copy first.
-          </p>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const file = new FormData(e.currentTarget).get("archive") as File;
-              await submit("import", await file.text());
-            }}
-          >
-            <label>
-              Journal file
-              <input type="file" name="archive" required />
-            </label>
             <button className="primary" disabled={busy}>
-              Import file
+              Start reflection
             </button>
           </form>
-          <button
-            disabled={busy}
-            onClick={() => {
-              const raw = localStorage.getItem("lifecompass-storage");
-              if (raw) submit("import", raw);
-              else say("No local journal found");
+        )}
+        {tab === "Timeline" && (
+          <>
+            {!years.length && (
+              <p>Choose a year to begin or import an existing journal.</p>
+            )}
+            {years.map((y) => (
+              <section key={y} className="year">
+                <h2>{y}</h2>
+                <div>
+                  {all
+                    .filter((r) => r.year === y)
+                    .reverse()
+                    .map((r) => (
+                      <button
+                        className="entry"
+                        key={r.id}
+                        onClick={() => open(r.id)}
+                      >
+                        <strong>
+                          {r.period_label || PERIOD_INFO[r.period].name}
+                        </strong>{" "}
+                        · {r.mode} ·{" "}
+                        {previous.has(r.id)
+                          ? "Earlier version"
+                          : r.completed
+                            ? "Complete"
+                            : r.progress + "%"}
+                        <em>{display(r.answers.word_of_year)}</em>
+                      </button>
+                    ))}
+                </div>
+              </section>
+            ))}
+            <div className="row">
+              <a href="/api/export" download>
+                Export JSON
+              </a>
+              <a href="/api/export?format=md" download>
+                Export Markdown
+              </a>
+            </div>
+            {data.achievements.map((a) => (
+              <p key={a.type}>✧ {a.type.replaceAll("_", " ")}</p>
+            ))}
+          </>
+        )}
+        {tab === "Write" && entry && (
+          <Editor
+            key={id}
+            {...{
+              entry,
+              rows,
+              focus,
+              submit,
+              busy,
+              draft,
+              edit,
+              notes,
+              annotate,
             }}
-          >
-            Import browser data
-          </button>
-        </section>
-      )}
-      {tab === "Print" && (
-        <>
-          <button className="primary no-print" onClick={() => window.print()}>
-            Print / Save PDF
-          </button>
-          {all.map((r) => (
-            <article key={r.id}>
-              <h2>
-                {r.year} · {r.period_label || PERIOD_INFO[r.period].name} ·{" "}
-                {r.mode}
-              </h2>
-              {Object.entries(r.answers).map(([k, v]) => (
-                <section key={k}>
-                  <h3>{QUESTIONS.find((q) => q.id === k)?.title || k}</h3>
-                  <p>{display(v)}</p>
-                </section>
-              ))}
-            </article>
+          />
+        )}
+        {tab === "Insights" &&
+          (rows.length ? (
+            <Insights rows={rows} open={open} />
+          ) : (
+            <p>Write a reflection to see your annual report.</p>
           ))}
-        </>
-      )}
-    </Frame>
+        {tab === "Search" && (
+          <>
+            <h1>Find a memory</h1>
+            <form
+              className="panel row"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const params = new URLSearchParams(
+                  new FormData(e.currentTarget) as unknown as Record<
+                    string,
+                    string
+                  >,
+                );
+                try {
+                  lock(true);
+                  results(await api("search?" + params));
+                  term(params.get("q")!);
+                } catch (err) {
+                  say(String(err));
+                } finally {
+                  lock(false);
+                }
+              }}
+            >
+              <input name="q" placeholder="Search answers" required />
+              <select aria-label="Year" name="year">
+                <option value="">Every year</option>
+                {years.map((y) => (
+                  <option key={y}>{y}</option>
+                ))}
+              </select>
+              {filters}
+              <button disabled={busy} className="primary">
+                Find
+              </button>
+            </form>
+            {hits?.length === 0 && <p>No matching answers</p>}
+            {hits?.map((a, i) => (
+              <button
+                key={i}
+                className="entry"
+                onClick={() => open(a.reflection_id, a.question_id)}
+              >
+                {all.find((r) => r.id === a.reflection_id)?.year} ·{" "}
+                {a.question_id}
+                <p>{highlight(display(a.value), q)}</p>
+              </button>
+            ))}
+          </>
+        )}
+        {tab === "Import" && (
+          <section className="panel">
+            <h1>Bring your journal</h1>
+            <p>
+              Import one account from SQL, JSON or this browser. Matching
+              answers and plan entries will be updated. Model consent stays
+              private to this account. Export a copy first.
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const file = new FormData(e.currentTarget).get(
+                  "archive",
+                ) as File;
+                await submit("import", await file.text());
+              }}
+            >
+              <label>
+                Journal file
+                <input type="file" name="archive" required />
+              </label>
+              <button className="primary" disabled={busy}>
+                Import file
+              </button>
+            </form>
+            <button
+              disabled={busy}
+              onClick={() => {
+                const raw = localStorage.getItem("lifecompass-storage");
+                if (raw) submit("import", raw);
+                else say("No local journal found");
+              }}
+            >
+              Import browser data
+            </button>
+          </section>
+        )}
+        {tab === "Print" && (
+          <>
+            <button className="primary no-print" onClick={() => window.print()}>
+              Print / Save PDF
+            </button>
+            {all.map((r) => (
+              <article key={r.id}>
+                <h2>
+                  {r.year} · {r.period_label || PERIOD_INFO[r.period].name} ·{" "}
+                  {r.mode}
+                </h2>
+                {Object.entries(r.answers).map(([k, v]) => (
+                  <section key={k}>
+                    <h3>{QUESTIONS.find((q) => q.id === k)?.title || k}</h3>
+                    <p>{display(v)}</p>
+                  </section>
+                ))}
+              </article>
+            ))}
+          </>
+        )}
+      </Frame>
+    </ReviewProvider>
   );
 }
