@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS assessments (
  committed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(user_id,id),
  FOREIGN KEY(user_id,revises) REFERENCES assessments(user_id,id),
- FOREIGN KEY(user_id,token_id) REFERENCES agent_tokens(user_id,id),
+ FOREIGN KEY(user_id,token_id) REFERENCES agent_tokens(user_id,id) ON DELETE CASCADE,
  CHECK (num_nonnulls(review_id,agent_name)=1),
  CHECK ((revision=1)=(revises IS NULL)),
  CHECK (jsonb_array_length(citations)>0 OR answer IS NULL)

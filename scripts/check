@@ -76,6 +76,12 @@ NODE_PATH="$PWD/node_modules" INSIGHTS_MODULE="$root/unit/insights.js" node --te
 node --test tests/mcp.mjs
 node --test tests/agent-storage.mjs
 env -u DATABASE_URL -u COACH_API_KEY node --test tests/agent-v2.mjs
+# A dump restores foreign keys in a different order. Verify cascades only
+# inside a new database in this check's disposable loopback cluster.
+restore_url=postgresql://compass@127.0.0.1:55498/check_restored
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE check_restored'
+pg_dump --format=custom --schema=public "$DATABASE_URL" | pg_restore --exit-on-error --dbname="$restore_url"
+psql "$restore_url" -X -v ON_ERROR_STOP=1 -f tests/agent-restore.sql
 node tests/browser.mjs
 node tests/browser-v2.mjs
 node tests/browser-agent.mjs
