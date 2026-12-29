@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { endpoint, evaluate } from "../src/lib/coach/model.mjs";
+import { configuredFor, endpoint, evaluate } from "../src/lib/coach/model.mjs";
 import { credits, signals } from "../src/lib/coach/signals.mjs";
 
+const empty = { drift: [], alignment: [], recommendations: [] };
 const fixture = "tests/fixtures/coach.json";
 const history = () => JSON.parse(readFileSync(fixture, "utf8"));
 const env = {
@@ -13,16 +14,19 @@ const env = {
   COACH_API_KEY: "synthetic-only",
 };
 
-test("the evaluation CLI and local product return the same dated evidence by day seven", async () => {
+test("only the synthetic CLI returns local dated findings by day seven", async () => {
   const h = history();
   const run = execFileSync(
     process.execPath,
     ["scripts/coach-eval.mjs", fixture],
     { env: {}, encoding: "utf8" },
   );
-  const { result, mode } = await evaluate(h, { env: {} });
-  assert.equal(mode, "local");
+  const result = signals(h);
   assert.deepEqual(JSON.parse(run), result);
+  assert.deepEqual(await evaluate(h, { env: {}, optIn: true }), {
+    mode: "off",
+    result: empty,
+  });
   const gap = result.drift.find((d) => d.targetId === "q");
   assert.equal(gap.kind, "neglect");
   assert.equal(gap.since, h.days[0].date);
@@ -102,7 +106,7 @@ test("disabled, incomplete or unsupported model configurations never invoke fetc
   const fetch = t.mock.method(globalThis, "fetch", () => {
     throw Error("unexpected call");
   });
-  assert.equal((await evaluate(history(), { env })).mode, "local");
+  assert.equal((await evaluate(history(), { env })).mode, "off");
   for (const override of [
     { COACH_BASE_URL: "http://example.test/v1" },
     { COACH_BASE_URL: "" },
@@ -117,7 +121,7 @@ test("disabled, incomplete or unsupported model configurations never invoke fetc
     assert.equal(endpoint(disabled), null);
     assert.equal(
       (await evaluate(history(), { env: disabled, optIn: true })).mode,
-      "local",
+      "off",
     );
   }
   assert.equal(fetch.mock.callCount(), 0);
@@ -183,11 +187,14 @@ test("one bounded request treats journal instructions as data and rejects mixed 
   assert.ok(Buffer.byteLength(messages[1].content) <= 56000);
   assert.equal(JSON.parse(messages[1].content).days.at(-1).note, sentinel);
   assert.deepEqual(result.recommendations, [correct]);
-  assert.deepEqual(result.drift, signals(h).drift);
-  assert.deepEqual(result.alignment, signals(h).alignment);
+  assert.ok(signals(h).drift.length);
+  assert.deepEqual(result.drift, []);
+  assert.deepEqual(result.alignment, [
+    { proposalId: "p", verdict: "unclear", reason: "", evidence: [] },
+  ]);
 });
 
-test("failed, oversized and malformed completions fall back without retry", async (t) => {
+test("failed, oversized and malformed completions return no advice and do not retry", async (t) => {
   const unusable = [
     () => {
       throw new DOMException("Timed out", "TimeoutError");
@@ -209,8 +216,8 @@ test("failed, oversized and malformed completions fall back without retry", asyn
   for (const reply of unusable) {
     const send = t.mock.method(globalThis, "fetch", reply);
     const { result, mode } = await evaluate(history(), { env, optIn: true });
-    assert.equal(mode, "fallback");
-    assert.deepEqual(result, signals(history()));
+    assert.equal(mode, "unavailable");
+    assert.deepEqual(result, empty);
     assert.equal(send.mock.callCount(), 1);
     send.mock.restore();
   }
@@ -239,6 +246,34 @@ test("customer identifiers stay local even after opting in", async (t) => {
   });
   const h = history();
   h.days.at(-1).note = "Customer ID 9981";
-  assert.equal((await evaluate(h, { env, optIn: true })).mode, "fallback");
+  assert.equal((await evaluate(h, { env, optIn: true })).mode, "unavailable");
   assert.equal(transport.mock.callCount(), 0);
+});
+
+test("allowlist matches only exact IDs and requires a configured endpoint", () => {
+  for (const list of [undefined, "", "  , ", "other", "owner2", "*"])
+    assert.equal(
+      configuredFor("owner", { ...env, COACH_ALLOWED_USERS: list }),
+      false,
+    );
+  assert.equal(
+    configuredFor("owner", { ...env, COACH_ALLOWED_USERS: "other, owner " }),
+    true,
+  );
+  assert.equal(configuredFor("owner", { COACH_ALLOWED_USERS: "owner" }), false);
+});
+test("valid empty completion never promotes candidates or fills missing recommendations", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      choices: [{ message: { content: JSON.stringify(empty) } }],
+    }),
+  );
+  const { mode, result } = await evaluate(history(), { env, optIn: true });
+  assert.equal(mode, "model");
+  assert.deepEqual(result, {
+    ...empty,
+    alignment: [
+      { proposalId: "p", verdict: "unclear", reason: "", evidence: [] },
+    ],
+  });
 });

@@ -1,9 +1,12 @@
+import { verifyFailure } from "./coach-off.mjs";
+import { fakeCoach } from "./fake-coach.mjs";
 import { verifyDrafts } from "./browser-drafts.mjs";
 import { chromium } from "playwright";
 import { randomUUID } from "node:crypto";
 import { strict as assert } from "node:assert";
 import { join } from "node:path";
 
+const stopModel = await fakeCoach();
 const browser = await chromium.launch();
 const shots = process.env.COMPASS_SHOTS;
 const base = process.env.BASE_URL;
@@ -151,7 +154,9 @@ try {
       await page.goto(base + "/auth", { waitUntil: "networkidle" });
       await screen("auth", false);
       await click("Create account");
-      await field("Email").fill(randomUUID() + "@example.test");
+      await field("Email").fill(
+        width === 1280 ? "model6@example.test" : "model7@example.test",
+      );
       await field("Password").fill(randomUUID());
       await click("Sign up");
       await button("Start reflection").waitFor();
@@ -366,6 +371,13 @@ try {
       );
       await screen("quarter");
       await click("Coach");
+      await text("No coaching records yet").waitFor();
+      assert.equal(await button("Ask the model").count(), 0);
+      assert.equal(await button("Check alignment").count(), 0);
+      await click("Allow model coaching");
+      await button("Ask the model").waitFor();
+      await verifyFailure(page.context());
+      await click("Ask the model");
       await text("Where you drifted").waitFor();
       await page
         .locator(".suggestion")
@@ -442,6 +454,7 @@ try {
         await saved("Update review");
       }
       await click("Coach");
+      await click("Ask the model");
       await saved("Dismiss");
       await click("History");
       await click("Actions");
@@ -515,5 +528,6 @@ try {
     }
   }
 } finally {
+  stopModel();
   await browser.close();
 }

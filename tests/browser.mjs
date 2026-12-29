@@ -1,3 +1,4 @@
+import { verifyOffScreen } from "./coach-off.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -73,6 +74,7 @@ try {
           await button("Sign in").waitFor();
         }
       }
+      await verifyOffScreen(page);
       await create(2025);
       await field("Dreams & Wishes").fill("Run a marathon");
       await field("Word of the Year").fill("Momentum");

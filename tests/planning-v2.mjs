@@ -1,3 +1,4 @@
+import { fakeCoach } from "./fake-coach.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -37,16 +38,26 @@ async function request(cookie, action, body, expected = 200, origin = base) {
     expected,
     action + " responded " + response.status,
   );
-  if (expected !== 200) return;
+  if (expected !== 200) {
+    if (action === "coach" && [403, 503].includes(expected)) {
+      const error = await response.json();
+      assert.deepEqual(Object.keys(error), ["error"]);
+      assert.match(
+        error.error,
+        expected === 403 ? /Model coaching is off/ : /Coach unavailable/,
+      );
+    }
+    return;
+  }
   assert.match(response.headers.get("cache-control"), /private, no-store/);
   if (action === "signup")
     return response.headers.get("set-cookie").split(";")[0];
   return action.endsWith("format=md") ? response.text() : response.json();
 }
 
-async function account() {
+async function account(model) {
   const cookie = await request("", "signup", {
-    email: randomUUID() + "@example.test",
+    email: (model ? "model" + model : randomUUID()) + "@example.test",
     password: randomUUID(),
   });
   const call = (...args) => request(cookie, ...args);
@@ -61,6 +72,14 @@ async function account() {
       );
       if (next) assert.equal(next.revision, ++version);
       return next?.plan;
+    },
+    async denied(proposal, extra = {}, status = 403) {
+      await call(
+        "coach",
+        { today, proposal, revision: version, ...extra },
+        status,
+      );
+      assert.equal((await call("plan")).revision, version);
     },
     async coach(proposal, extra = {}) {
       const result = await call("coach", {
@@ -90,10 +109,12 @@ test("plan and coach require sessions, trusted origin and bounded input", async 
 });
 
 test("two accounts cannot read, link or overwrite one another's plans, proposals or exports", async (t) => {
-  const a = await account(),
+  t.after(await fakeCoach());
+  const a = await account(1),
     b = await account();
   const { aims } = await a.save("aim", aim);
   const { goals } = await a.save("goal", { ...goal, aimId: aims[0].id });
+  await a.save("consent", true);
   await a.coach("Plant apple trees on Friday");
   const original = await a.call("plan");
   const foreign = await b.call("plan?user_id=" + aims[0].id);
@@ -125,13 +146,13 @@ test("two accounts cannot read, link or overwrite one another's plans, proposals
     400,
   );
   await b.save("purpose", "Repair local bicycles");
-  const answer = await b.coach("Repair bicycles on Saturday", {
+  await b.denied("Repair bicycles on Saturday", {
     optIn: true,
     plan: original.plan,
   });
-  assert.equal(answer.mode, "local");
+  assert.equal((await b.call("plan")).configured, false);
+  await b.save("consent", true, 400);
   for (const data of [
-    answer,
     await b.call("plan"),
     await b.call("export"),
     await b.call("export?format=md"),
@@ -195,8 +216,9 @@ test("two accounts cannot read, link or overwrite one another's plans, proposals
   );
 });
 
-test("JSON round trip, opt-in isolation and rollback on a late invalid plan", async () => {
-  const a = await account(),
+test("JSON round trip, opt-in isolation and rollback on a late invalid plan", async (t) => {
+  t.after(await fakeCoach());
+  const a = await account(2),
     b = await account();
   const { id } = await a.call("reflections", {
     year: 2026,
@@ -235,13 +257,13 @@ test("JSON round trip, opt-in isolation and rollback on a late invalid plan", as
     reflection: "Kept planting",
     next: "Water daily",
   });
+  await a.save("consent", true);
   const { result } = await a.coach("Raise seedlings on Tuesday");
   await a.save("decision", {
     ...result.recommendations[0],
     date: today,
     status: "accepted",
   });
-  await a.save("consent", true);
   const archive = await a.call("export");
   assert.deepEqual(await a.call("journal"), journal);
   assert.equal(archive.compass.version, 2);
@@ -264,15 +286,28 @@ test("JSON round trip, opt-in isolation and rollback on a late invalid plan", as
   ]) {
     assert.ok(md.includes(value), value);
   }
+  await a.call("import", archive);
+  assert.deepEqual(await a.call("export"), archive);
+  assert.equal(archive.compass.plan.proposals[0].verdict, "aligned");
+  assert.equal(
+    archive.compass.plan.decisions[0].text,
+    result.recommendations[0].text,
+  );
+  // A different account cannot import an assertion of model provenance.
+  const restored = structuredClone(archive);
+  const proposal = restored.compass.plan.proposals[0];
+  delete proposal.model;
+  Object.assign(proposal, { verdict: "unclear", reason: "", evidence: [] });
+  restored.compass.plan.decisions[0].text = "";
   await b.call("import", archive);
   await b.call("import", archive);
-  assert.deepEqual(await b.call("export"), archive);
+  assert.deepEqual(await b.call("export"), restored);
   assert.equal((await b.call("plan")).optIn, false);
   const bad = structuredClone(archive);
   bad.responses[0].value = "This must roll back";
   bad.compass.plan.days[0].goalIds = ["missing"];
   await b.call("import", bad, 400);
-  assert.deepEqual(await b.call("export"), archive);
+  assert.deepEqual(await b.call("export"), restored);
   assert.equal((await a.call("plan")).optIn, true);
 });
 
@@ -307,7 +342,7 @@ test("only explicit account consent sends a bounded owner's snapshot to the mode
     mock.close();
     mock.closeAllConnections();
   });
-  const a = await account(),
+  const a = await account(3),
     b = await account();
   const { id } = await a.call("reflections", {
     year: 2026,
@@ -317,7 +352,7 @@ test("only explicit account consent sends a bounded owner's snapshot to the mode
   await a.call("save", { id, answers: { dreams: ["A grove of pear trees"] } });
   await a.save("aim", aim);
   await b.save("purpose", "Private mountain climbing");
-  assert.equal((await a.coach(undefined, { optIn: true })).mode, "local");
+  await a.denied(undefined, { optIn: true });
   assert.equal(received.length, 0);
   await a.save("consent", true);
   await a.save("day", {
@@ -327,9 +362,15 @@ test("only explicit account consent sends a bounded owner's snapshot to the mode
     note: "",
     goalIds: [],
   });
-  assert.equal((await b.coach("Climb a mountain")).mode, "local");
+  await b.denied("Climb a mountain");
   assert.equal(received.length, 0);
-  assert.equal((await a.coach("Tend the orchard")).mode, "model");
+  const answer = await a.coach("Tend the orchard");
+  assert.equal(answer.mode, "model");
+  assert.deepEqual(answer.result.drift, []);
+  assert.deepEqual(answer.result.recommendations, []);
+  assert.equal(answer.result.alignment[0].verdict, "unclear");
+  assert.equal(answer.result.alignment[0].reason, "");
+  assert.deepEqual(answer.result.alignment[0].evidence, []);
   assert.equal(received.length, 1);
   const [call] = received;
   assert.ok(call.authorized);
@@ -342,7 +383,13 @@ test("only explicit account consent sends a bounded owner's snapshot to the mode
     call.body,
     /mountain|@example.test|password|token_hash|user_id/i,
   );
+  await a.denied("No explicit use", { append: true });
+  mock.closeAllConnections();
+  await new Promise((resolve) => mock.close(resolve));
+  await a.denied("Failed proposal", { append: true, useModel: true }, 503);
+  await a.denied(undefined, {}, 503);
+  assert.equal((await a.call("plan")).plan.proposals.length, 1);
   await a.save("consent", false);
-  assert.equal((await a.coach()).mode, "local");
+  await a.denied();
   assert.equal(received.length, 1);
 });

@@ -595,6 +595,7 @@ export async function verifyConflicts(
     );
     // Commitment checks append. Even matching proposals have distinct
     // results, and stale snapshots can't block a check or drop a daily note.
+    await write("consent", true);
     await both(reload);
     await nav(b, "Coach");
     const check = async (p, value) => {

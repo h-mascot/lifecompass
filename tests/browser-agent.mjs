@@ -1,3 +1,4 @@
+import { findings } from "./fake-coach.mjs";
 import { verifyConflicts } from "./browser-conflicts.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
@@ -9,20 +10,27 @@ const base = process.env.BASE_URL,
   shots = process.env.COMPASS_SHOTS;
 const browser = await chromium.launch();
 const packets = [];
+const checks = [];
 const model = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
-  packets.push(body);
+  const packet = JSON.parse(JSON.parse(body).messages[1].content);
+  if (!packet.proposals) packets.push(body);
+  else checks.push(packet.proposals.length);
   res.end(
     JSON.stringify({
       choices: [
         {
           message: {
-            content: JSON.stringify({
-              answer: 8,
-              reasoning: "Three uninterrupted months of practice.",
-              sources: ["performance"],
-            }),
+            content: JSON.stringify(
+              packet.proposals
+                ? findings(packet)
+                : {
+                    answer: 8,
+                    reasoning: "Three uninterrupted months of practice.",
+                    sources: ["performance"],
+                  },
+            ),
           },
         },
       ],
@@ -30,7 +38,9 @@ const model = createServer(async (req, res) => {
   );
 });
 try {
-  model.listen(35197, "127.0.0.1");
+  const endpoint = new URL(process.env.COACH_BASE_URL);
+  assert.equal(endpoint.hostname, "127.0.0.1");
+  model.listen(Number(endpoint.port), "127.0.0.1");
   await once(model, "listening");
   for (const width of [1280, 390]) {
     const height = width === 390 ? 844 : 860;
@@ -50,7 +60,9 @@ try {
     page.on("request", (r) => {
       if (!r.url().startsWith(base + "/")) errors.push("external request");
     });
-    const user = await signup();
+    const user = await signup(
+      width === 1280 ? "model8@example.test" : "model9@example.test",
+    );
     const [name, value] = user.cookie.split("=");
     await page
       .context()
@@ -274,6 +286,7 @@ try {
     }
   }
   assert.equal(packets.length, 2);
+  assert.deepEqual(checks, [1, 1, 1, 1, 1, 1]);
 } finally {
   model.close();
   await browser.close();

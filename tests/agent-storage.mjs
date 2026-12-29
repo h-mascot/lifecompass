@@ -8,7 +8,7 @@ import { issue, client, signup, session, post } from "./mcp-client.mjs";
 
 let u;
 before(async () => {
-  u = await signup();
+  u = await signup("model4@example.test");
 });
 
 test("storage protects immutable submissions and audits owner writes without excerpts", async (t) => {

@@ -22,8 +22,7 @@ export function session(user, action, body, origin = base) {
   });
 }
 
-export async function signup() {
-  const email = randomUUID() + "@example.test";
+export async function signup(email = randomUUID() + "@example.test") {
   const result = await session(null, "signup", {
     email,
     password: randomUUID(),

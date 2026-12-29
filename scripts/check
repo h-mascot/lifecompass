@@ -45,6 +45,8 @@ chmod +x "$root/pg_dump"
 REAL_PG_DUMP="$(command -v pg_dump)" PATH="$root:$PATH" \
   DATABASE_URL="$DATABASE_URL?channel_binding=require&connect_timeout=5" \
   PGSERVICE=ignored PGCHANNELBINDING='' PGCONNECT_TIMEOUT='' scripts/backup-to-glacier.sh --dry-run
+COACH_ALLOWED_USERS=$(psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -f tests/model-users.sql)
+export COACH_ALLOWED_USERS
 npm run lint
 npm run build
 cat > "$root/mail.cjs" <<'JS'

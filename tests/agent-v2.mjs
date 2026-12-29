@@ -1,3 +1,4 @@
+import { fakeCoach } from "./fake-coach.mjs";
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -42,7 +43,7 @@ before(async () => {
   assert.ok(
     ["127.0.0.1", "localhost"].includes(new URL(process.env.BASE_URL).hostname),
   );
-  owner = await signup();
+  owner = await signup("model5@example.test");
   other = await signup();
   grant = await issue(owner, scopes, "Planner");
   agent = client(grant);
@@ -55,7 +56,7 @@ before(async () => {
   }));
 });
 
-test("agent plan, cadence, both review periods, drift, advice, alignment and history", async () => {
+test("agent plan, cadence, both review periods, drift, advice, alignment and history", async (t) => {
   const { revision } = await ask("get_plan");
   assert.equal(revision, 0);
   let rev = revision;
@@ -121,6 +122,23 @@ test("agent plan, cadence, both review periods, drift, advice, alignment and his
     source: "Synthetic meeting",
     occurred_on: today,
   });
+  const tools = ["check_alignment", "check_drift", "get_recommendations"];
+  const args = (name) => ({
+    today,
+    revision: rev,
+    ...(name === "check_alignment" && { proposal: "Plant heirloom apples" }),
+  });
+  for (const name of tools)
+    await agent.denied(name, args(name), /Model coaching is off/);
+  await ownerRequest(owner, "plan", {
+    revision: rev++,
+    kind: "consent",
+    value: true,
+  });
+  for (const name of tools)
+    await agent.denied(name, args(name), /Coach unavailable/);
+  assert.deepEqual((await ask("get_plan")).plan.proposals, []);
+  t.after(await fakeCoach());
   const check = await ask("check_alignment", {
     revision: rev,
     today,
@@ -148,6 +166,11 @@ test("agent plan, cadence, both review periods, drift, advice, alignment and his
     status: "accepted",
     nextStep: "Plant two trees",
     evidence: ["coach:" + record.id],
+  });
+  await ownerRequest(owner, "plan", {
+    revision: rev++,
+    kind: "consent",
+    value: false,
   });
   const state = await ask("get_plan");
   assert.equal(state.optIn, false);
@@ -425,7 +448,7 @@ test("model receives only enabled owner evidence and refuses prohibited provider
       }),
     );
   });
-  server.listen(35197, "127.0.0.1");
+  server.listen(Number(new URL(process.env.COACH_BASE_URL).port), "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
   await ownerRequest(owner, "review-evidence", {
@@ -1144,4 +1167,9 @@ test("clearing is conditional and rejected input names its field", async () => {
     400,
   );
   assert.match(invalid.error, /Aim/);
+});
+
+test("unlisted accounts cannot use either model route or receive legacy judgments", async () => {
+  const { verifyOff } = await import("./coach-off.mjs");
+  await verifyOff(other, client(await issue(other, scopes, "Off check")));
 });
