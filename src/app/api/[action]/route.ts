@@ -14,6 +14,8 @@ import {
 } from "@/lib/auth";
 import { normalize } from "@/lib/import";
 import { readBody } from "@/lib/body";
+import { changeToken, settings } from "@/lib/agent/settings";
+import { coachingRecords } from "@/lib/agent/coaching";
 import { Failure, pool, journal } from "@/lib/database";
 import { markdown } from "@/lib/export";
 import type { Journal } from "@/lib/journal";
@@ -185,11 +187,20 @@ async function handle(
 ) {
   const api = journal(db, uid);
   if (req.method === "GET") {
+    if (action === "agent-tokens") return json(await settings(db, uid));
     if (action === "search")
       return json(await api.search(req.nextUrl.searchParams));
     if (action === "journal" || action === "export") {
       const data = await api.read();
       if (action === "journal") return json(data);
+      data.coaching_records = await coachingRecords(db, uid);
+      data.answer_history = (
+        await db.query(
+          `select reflection_id, question_id, previous_value, token_id, replaced_at
+           from agent_answer_history where user_id=$1 order by id`,
+          [uid],
+        )
+      ).rows;
       const md = req.nextUrl.searchParams.get("format") === "md";
       return new NextResponse(
         md
@@ -210,6 +221,8 @@ async function handle(
       );
     }
   } else if (req.method === "POST") {
+    if (action === "agent-tokens" || action === "revoke-agent-token")
+      return json(await changeToken(db, uid, action, JSON.parse(raw)));
     if (action === "logout") {
       await db.query(
         "delete from sessions where user_id=$1 and token_hash=$2",

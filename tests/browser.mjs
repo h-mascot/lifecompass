@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { post } from "./mcp-client.mjs";
 const browser = await chromium.launch();
 try {
   for (const [width, height] of [
@@ -153,6 +154,46 @@ try {
       await click("Timeline");
       assert.deepEqual(JSON.parse(await download("JSON")), JSON.parse(archive));
       await check("restored");
+      await click("Settings");
+      await field("Agent name").fill("Walking coach");
+      await field("Expires after").selectOption("7");
+      await field("Read and export reviews").check();
+      await click("Create token");
+      const token = await field("New token").inputValue();
+      assert.ok(/^lc_[a-f0-9]{64}$/.test(token));
+      await check("one-time display");
+      await click("Done");
+      await click("Timeline");
+      await click("Settings");
+      await button("Revoke").waitFor();
+      assert.equal(await field("New token").count(), 0);
+      assert.ok(!(await page.content()).includes(token));
+      const list = () =>
+        post(
+          token,
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "list_reviews" },
+          }),
+        );
+      const result = await (await list()).json();
+      assert.ok(
+        result.result.structuredContent.reviews.some((r) => r.year === 2026),
+      );
+      await click("Refresh");
+      await page.getByText(/list_reviews/).waitFor();
+      await check("agent settings");
+      if (process.env.MCP_EVIDENCE_DIR)
+        await page.screenshot({
+          path: process.env.MCP_EVIDENCE_DIR + "/settings-" + width + ".png",
+          fullPage: true,
+        });
+      await click("Revoke");
+      await page.getByText("Token revoked").waitFor();
+      assert.equal((await list()).status, 401);
+      await check("revoked");
       console.log(
         width,
         height,

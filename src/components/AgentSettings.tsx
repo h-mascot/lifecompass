@@ -1,0 +1,217 @@
+import { useEffect, useState } from "react";
+import { api } from "@/lib/client";
+
+const permissions = {
+  "reviews:read": "Read and export reviews",
+  "reviews:write": "Create reviews, add or replace answers",
+  "coaching:read": "Read coaching records",
+  "coaching:append": "Add coaching records",
+};
+type Access = {
+  tokens: {
+    id: string;
+    agent: string;
+    scopes: (keyof typeof permissions)[];
+    expires_at: string;
+    expired: boolean;
+    revoked_at: string | null;
+  }[];
+  activity: {
+    token_id: string;
+    agent: string;
+    tool: string;
+    target_ids: string[];
+    outcome: string;
+    happened_at: string;
+  }[];
+};
+
+export default function AgentSettings() {
+  const [access, setAccess] = useState<Access>();
+  const [secret, show] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [message, say] = useState("");
+
+  async function refresh() {
+    setBusy(true);
+    try {
+      setAccess(await api("agent-tokens"));
+    } catch {
+      say("Could not load agent access. Try refreshing.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  async function change(action: string, body: object) {
+    setBusy(true);
+    say("");
+    show("");
+    try {
+      const result = await api(action, body);
+      if (result.token) show(result.token);
+      else say("Token revoked");
+      await refresh();
+    } catch (error) {
+      say(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="no-print">
+      <small>Settings</small>
+      <h1>Agent access</h1>
+      {secret ? (
+        <div className="panel">
+          <h2>Save your token now</h2>
+          <p>This is the only time you’ll see it. Keep it private.</p>
+          <input
+            aria-label="New token"
+            value={secret}
+            readOnly
+            autoComplete="off"
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <div className="row">
+            <button
+              className="primary"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(secret);
+                  say("Token copied");
+                } catch {
+                  say("Select the token and copy it manually.");
+                }
+              }}
+            >
+              Copy token
+            </button>
+            <button
+              onClick={() => {
+                show("");
+                say("");
+              }}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form
+          className="panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const form = new FormData(e.currentTarget);
+            const scopes = form.getAll("scope");
+            if (!scopes.length) return say("Select at least one permission.");
+            void change("agent-tokens", {
+              agent: form.get("agent"),
+              days: Number(form.get("days")),
+              scopes,
+            });
+          }}
+        >
+          <div className="grid">
+            <div>
+              <label>
+                Agent name
+                <input
+                  name="agent"
+                  maxLength={80}
+                  required
+                  placeholder="Reflection coach"
+                />
+              </label>
+              <label>
+                Expires after
+                <select
+                  name="days"
+                  aria-label="Expires after"
+                  defaultValue="30"
+                >
+                  {[1, 7, 30, 90, 365].map((d) => (
+                    <option key={d} value={d}>
+                      {d} {d === 1 ? "day" : "days"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <fieldset>
+              <legend>Permissions</legend>
+              {Object.entries(permissions).map(([scope, label]) => (
+                <label className="row" key={scope} style={{ minHeight: 40 }}>
+                  <input type="checkbox" name="scope" value={scope} />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          </div>
+          <button className="primary" disabled={busy}>
+            Create token
+          </button>
+        </form>
+      )}
+      <p role="status" className="status">
+        {message}
+      </p>
+      <h2>Your tokens</h2>
+      {access?.tokens.length === 0 && <p>No tokens yet.</p>}
+      {access?.tokens.map((token) => (
+        <div key={token.id} className="entry">
+          <div className="row">
+            <strong>{token.agent}</strong>
+            <small>{token.id.slice(0, 8)}</small>
+            {token.revoked_at ? (
+              "Revoked"
+            ) : token.expired ? (
+              "Expired"
+            ) : (
+              <>
+                <span>
+                  Expires {new Date(token.expires_at).toLocaleDateString()}
+                </span>
+                <button
+                  style={{ marginLeft: "auto" }}
+                  disabled={busy}
+                  onClick={() => change("revoke-agent-token", { id: token.id })}
+                >
+                  Revoke
+                </button>
+              </>
+            )}
+          </div>
+          <div className="muted">
+            {token.scopes.map((s) => permissions[s]).join(" · ")}
+          </div>
+        </div>
+      ))}
+      <div className="row">
+        <h2>Recent activity</h2>
+        <button disabled={busy} onClick={refresh}>
+          Refresh
+        </button>
+      </div>
+      {access?.activity.length === 0 && <p>No activity yet.</p>}
+      {access?.activity.map((event, i) => (
+        <p key={i}>
+          <strong>{event.agent}</strong> · {event.token_id.slice(0, 8)} ·{" "}
+          {event.tool} ·{" "}
+          {event.outcome === "ok" ? "OK" : "Failed (" + event.outcome + ")"}
+          <br />
+          <span className="muted">
+            {[
+              new Date(event.happened_at).toLocaleString(),
+              ...event.target_ids,
+            ].join(" · ")}
+          </span>
+        </p>
+      ))}
+    </section>
+  );
+}
