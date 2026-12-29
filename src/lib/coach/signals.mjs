@@ -370,7 +370,12 @@ export function signals(input) {
             " of " +
             logged.length +
             " logged days this week." +
-            (g.targetPerWeek ? " You chose " + n + " sessions per week." : ""),
+            (g.targetPerWeek
+              ? " You chose " +
+                n +
+                (n === 1 ? " session" : " sessions") +
+                " per week."
+              : ""),
         );
         drift.at(-1).since = since || logged[0].date;
       }

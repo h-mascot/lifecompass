@@ -201,6 +201,7 @@ try {
       await text("7 of 7 days logged").waitFor();
       await screen("today");
       await click("Plan");
+      assert.equal(await page.getByText(/1 day linked$/).count(), 2);
       await screen("plan");
       await click("Reviews");
       assert.equal(

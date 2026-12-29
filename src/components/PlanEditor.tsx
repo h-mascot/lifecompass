@@ -89,8 +89,9 @@ export default function PlanEditor({
           );
     if (ok) open();
   }
-  function count(g: Goal) {
-    return days.filter((d) => credits(goals, d).has(g.id)).length;
+  function linkedDays(g: Goal) {
+    const count = days.filter((d) => credits(goals, d).has(g.id)).length;
+    return count === 1 ? "1 day linked" : count + " days linked";
   }
   const name = isPurpose
     ? "purpose"
@@ -335,7 +336,7 @@ export default function PlanEditor({
                   <div className="branch" key={y.id}>
                     <div className="between">
                       <small>
-                        {y.period} · {count(y)} days linked
+                        {y.period} · {linkedDays(y)}
                       </small>
                       <button
                         className="text"
@@ -352,7 +353,7 @@ export default function PlanEditor({
                         <div className="leaf" key={g.id}>
                           <div className="between">
                             <small>
-                              {g.period.slice(-2)} · {count(g)} days linked
+                              {g.period.slice(-2)} · {linkedDays(g)}
                             </small>
                             <button
                               className="text"

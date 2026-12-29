@@ -397,7 +397,11 @@ function Today({
                       <strong>{g.title}</strong>
                       <span>
                         {count}
-                        {g.targetPerWeek ? " / " + g.targetPerWeek : " days"}
+                        {g.targetPerWeek
+                          ? " / " + g.targetPerWeek
+                          : count === 1
+                            ? " day"
+                            : " days"}
                       </span>
                     </div>
                     <progress
