@@ -22,7 +22,14 @@ const goal = {
   targetPerWeek: 2,
 };
 
-async function request(cookie, action, body, expected = 200, origin = base) {
+async function request(
+  cookie,
+  action,
+  body,
+  expected = 200,
+  origin = base,
+  expectedError,
+) {
   const response = await fetch(base + "/api/" + action, {
     method: body === undefined ? "GET" : "POST",
     headers: { cookie, origin, "content-type": "application/json" },
@@ -39,13 +46,10 @@ async function request(cookie, action, body, expected = 200, origin = base) {
     action + " responded " + response.status,
   );
   if (expected !== 200) {
-    if (action === "coach" && [403, 503].includes(expected)) {
+    if (expectedError) {
       const error = await response.json();
       assert.deepEqual(Object.keys(error), ["error"]);
-      assert.match(
-        error.error,
-        expected === 403 ? /Model coaching is off/ : /Coach unavailable/,
-      );
+      assert.match(error.error, expectedError);
     }
     return;
   }
@@ -78,6 +82,8 @@ async function account(model) {
         "coach",
         { today, proposal, revision: version, ...extra },
         status,
+        base,
+        status === 403 ? /Model coaching is off/ : /Coach unavailable/,
       );
       assert.equal((await call("plan")).revision, version);
     },
@@ -99,7 +105,13 @@ test("plan and coach require sessions, trusted origin and bounded input", async 
   await request("", "plan", undefined, 401);
   for (const action of ["plan", "coach"]) {
     await request("", action, {}, 401);
-    await user.call(action, {}, 403, "https://elsewhere.example.test");
+    await user.call(
+      action,
+      {},
+      403,
+      "https://elsewhere.example.test",
+      /^Invalid origin$/,
+    );
     await user.call(action, { oversize: "x".repeat(16384) }, 413);
   }
   await user.call("coach", { revision: 0, today: "2027-02-29" }, 400);
