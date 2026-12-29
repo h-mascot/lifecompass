@@ -7,6 +7,7 @@ import type { CoachingRecord } from "./agent/coaching";
 export function markdown(
   data: Journal & {
     coaching_records?: CoachingRecord[];
+    answer_history?: unknown[];
     agent_review?: ReviewData;
   },
   plan?: Plan,
@@ -116,6 +117,14 @@ export function markdown(
           "## Coaching records",
           ...data.coaching_records.map(({ title, body, ...metadata }) =>
             [`### ${title}`, body, display(metadata)].join("\n\n"),
+          ),
+        ]
+      : []),
+    ...(data.answer_history?.length
+      ? [
+          "## Answers replaced by agents",
+          ...data.answer_history.map((row) =>
+            JSON.stringify(row, null, 2).replace(/^/gm, "    "),
           ),
         ]
       : []),

@@ -574,3 +574,101 @@ test("a failed success-audit insert rolls the review back", async () => {
     );
   }
 });
+
+test("agent answer history preserves replacements only in the owner's exports", async () => {
+  const grant = await issue(a);
+  const mcp = client(grant);
+  const { review_id } = await mcp.ok("create_review", review);
+  const previous = {
+    gratitude: "OldSentinel",
+    calendar: { May: "First hike" },
+  };
+  const save = (answers) =>
+    mcp.ok("save_answers", { review_id, answers, overwrite: true });
+  await save({ gratitude: "Initial" });
+  assert.equal(
+    (await session(a, "save", { id: review_id, answers: previous })).status,
+    200,
+  );
+  const start = Date.now();
+  const replacement = { gratitude: "", calendar: { June: "Second hike" } };
+  await save(replacement);
+  await save(replacement);
+  const end = Date.now();
+  const archive = await read(a);
+  const history = archive.answer_history.filter(
+    (r) => r.reflection_id === review_id,
+  );
+  assert.equal(history.length, 2);
+  assert.deepEqual(
+    Object.fromEntries(history.map((r) => [r.question_id, r.previous_value])),
+    previous,
+  );
+  const md = await (await session(a, "export?format=md")).text();
+  for (const row of history) {
+    assert.equal(row.token_id, grant.id);
+    const time = Date.parse(row.replaced_at);
+    assert.ok(time >= start && time <= end);
+    for (const field of [review_id, row.question_id, grant.id, row.replaced_at])
+      assert.ok(md.includes(field));
+  }
+  assert.ok(md.includes("OldSentinel") && md.includes("First hike"));
+  const exported = await mcp.ok("export_journal");
+  assert.ok(!("answer_history" in exported));
+  assert.ok(!JSON.stringify(exported).includes("OldSentinel"));
+  assert.ok(!JSON.stringify(await read(b)).includes("OldSentinel"));
+  assert.ok(
+    !(await (await session(b, "export?format=md")).text()).includes(
+      "OldSentinel",
+    ),
+  );
+  for (const statement of [
+    "update agent_answer_history set previous_value='null'",
+    "delete from agent_answer_history",
+  ])
+    await assert.rejects(
+      db.query(statement + " where token_id=$1", [grant.id]),
+      /append-only/,
+    );
+  assert.deepEqual(
+    (await mcp.ok("get_review", { review_id })).review.answers,
+    replacement,
+  );
+});
+
+test("a failed history insert rolls back the entire agent save", async () => {
+  // Only inject a failure in the disposable PostgreSQL cluster.
+  const { rows } = await db.query("show data_directory");
+  assert.match(rows[0].data_directory, /\/lifecompass-pg14\/data$/);
+  const grant = await issue(a);
+  const mcp = client(grant);
+  const { review_id } = await mcp.ok("create_review", review);
+  await mcp.ok("save_answers", { review_id, answers });
+  const before = await read(a);
+  await db.query(`alter table agent_answer_history add constraint fail_history
+    check (question_id <> 'gratitude') not valid`);
+  try {
+    const response = await post(
+      grant.token,
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "save_answers",
+          arguments: {
+            review_id,
+            answers: { year_title: "Changed", gratitude: "" },
+            overwrite: true,
+          },
+        },
+      }),
+    );
+    assert.equal(response.status, 503);
+    assert.deepEqual(await read(a), before);
+  } finally {
+    await db.query(
+      "alter table agent_answer_history drop constraint fail_history",
+    );
+  }
+});

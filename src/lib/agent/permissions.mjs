@@ -1,6 +1,6 @@
 export const permissions = {
   "reviews:read": "Read and export reviews",
-  "reviews:write": "Create reviews and save answers",
+  "reviews:write": "Create reviews, add or replace answers",
   "coaching:read": "Read coaching records",
   "coaching:append": "Add coaching records",
   "journal:import": "Merge journal archives",

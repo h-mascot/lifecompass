@@ -72,8 +72,10 @@ async function handle(req: Request) {
 
     return await transaction(async (db) => {
       // Don't hold a connection during upload. Serialize execution with revocation.
+      // Bind the verified token to the answer history trigger for this transaction only.
       const current = await db.query(
-        `select id from agent_tokens where id=$1 and user_id=$2
+        `select set_config('lifecompass.agent_token_id', id::text, true)
+         from agent_tokens where id=$1 and user_id=$2
          and revoked_at is null and expires_at > clock_timestamp() for share`,
         [token.id, token.user_id],
       );
