@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Pool, PoolClient } from "pg";
 import type { Dump } from "./import/sql";
 import { reflectionProgress } from "./journal";
@@ -23,6 +24,57 @@ export class Failure extends Error {
     super(message);
   }
 }
+export function draftConflict() {
+  return new Failure(409, "This changed elsewhere. Your draft is still here.");
+}
+
+function isMap(value: unknown): value is Record<string, unknown> {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+// A list is one editable text box. Calendar months and area scores are
+// separate controls. Merge only the controls changed since the editor opened.
+function reconcile(
+  key: string,
+  original: unknown,
+  proposed: unknown,
+  stored: unknown,
+) {
+  if (
+    isDeepStrictEqual(stored, original) ||
+    isDeepStrictEqual(stored, proposed)
+  )
+    return proposed;
+  if (isDeepStrictEqual(original, proposed)) return stored;
+  const base = original ?? {};
+  if (
+    (key !== "calendar" && key !== "life_areas_past") ||
+    !isMap(base) ||
+    !isMap(stored) ||
+    !isMap(proposed)
+  )
+    throw draftConflict();
+  const merged = new Map(Object.entries(stored));
+  for (const field of new Set([
+    ...Object.keys(base),
+    ...Object.keys(proposed),
+  ])) {
+    if (isDeepStrictEqual(base[field], proposed[field])) continue;
+    if (
+      !isDeepStrictEqual(stored[field], base[field]) &&
+      !isDeepStrictEqual(stored[field], proposed[field])
+    )
+      throw draftConflict();
+    if (Object.hasOwn(proposed, field)) merged.set(field, proposed[field]);
+    else merged.delete(field);
+  }
+  return Object.fromEntries(merged);
+}
+
 const tables = {
   profiles: [
     "email",
@@ -180,10 +232,22 @@ and ($3::int is null or year=$3) and ($4::text is null or period=$4) and ($5::te
       value: unknown;
       completed: boolean;
       answers: Record<string, unknown>;
+      expected: Record<string, unknown>;
+      resume: boolean;
     }>,
     overwrite = true,
   ) {
     if (action === "reflections" && !b.id) {
+      if (b.resume) {
+        // Serialize even the first start, when there is no reflection to lock.
+        await query("select id from users where id=$1 for no key update");
+        const current = await query(
+          "select id from reflection_versions where user_id=$1 and year=$2 and period=$3 and is_current",
+          b.year,
+          b.period,
+        );
+        if (current.rowCount) return current.rows[0];
+      }
       return (
         await query(
           "insert into reflections(user_id,year,period,mode) values($1,$2,$3,$4) returning id",
@@ -251,16 +315,39 @@ select $1,year,period,period_label,$3,started_at,id from reflections where user_
       const answers = b.question_id
         ? { [b.question_id]: b.value }
         : b.answers || {};
-      for (const [key, value] of Object.entries(answers)) {
+      // The reflection lock serializes journal saves. Lock matching answers
+      // too, since a legacy import can update just a response. On upgrade the
+      // copy holds the latest source values. Any conflict rolls it back.
+      const expected = b.expected;
+      if (expected !== undefined && !isMap(expected))
+        throw new Failure(400, "Expected original answers");
+      const stored = new Map<string, unknown>();
+      if (expected && Object.keys(answers).length) {
+        const records = await query(
+          "select question_id,value from responses where user_id=$1 and reflection_id=$2 and question_id=any($3::text[]) for update",
+          b.id,
+          Object.keys(answers),
+        );
+        for (const r of records.rows) stored.set(r.question_id, r.value);
+      }
+      for (const [key, proposed] of Object.entries(answers)) {
+        if (expected && !Object.hasOwn(expected, key))
+          throw new Failure(400, "Missing original answer");
+        const value = expected
+          ? reconcile(key, expected[key], proposed, stored.get(key) ?? null)
+          : proposed;
         const written = await query(
           `insert into responses(user_id,reflection_id,question_id,value) values($1,$2,$3,$4)
 on conflict(user_id,reflection_id,question_id) do update set value=excluded.value,updated_at=now()
-where $5::boolean or responses.value=excluded.value`,
+where responses.value=excluded.value or
+  ($5::boolean and ($6::jsonb is null or responses.value=$6::jsonb))`,
           b.id,
           key,
           JSON.stringify(value),
           overwrite,
+          expected ? JSON.stringify(stored.get(key) ?? null) : null,
         );
+        if (!written.rowCount && expected) throw draftConflict();
         if (!written.rowCount)
           throw new Failure(
             409,

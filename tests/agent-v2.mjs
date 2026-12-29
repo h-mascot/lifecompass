@@ -737,3 +737,189 @@ test("one current version per owner and period across races, branches, imports, 
     null,
   );
 });
+
+test("owner starts resume the populated period even across modes, blank imports and concurrent starts", async () => {
+  const period = { year: 2034, period: "q1", mode: "quick" };
+  const start = (mode = "quick") =>
+    ownerRequest(owner, "reflections", { ...period, mode });
+  const [a, b] = await Promise.all([start(), start()]);
+  assert.equal(a.id, b.id);
+  await ownerRequest(owner, "save", {
+    id: a.id,
+    answers: { accomplishments: ["Spring walk"], commitment: "Walk weekly" },
+  });
+  assert.equal((await start("deep")).id, a.id);
+  const blank = await agent.ok("create_review", { ...period, mode: "deep" });
+  assert.notEqual(blank.review_id, a.id);
+  await ownerRequest(owner, "import", {
+    reflections: [
+      {
+        ...period,
+        id: "empty-year",
+        progress: 100,
+        completed: true,
+        created_at: "2099-01-01",
+        responses: {
+          calendar: { January: "  \n" },
+          accomplishments: [""],
+          gratitude: " ",
+          life_areas_past: {},
+        },
+      },
+    ],
+  });
+  const rows = (await agent.ok("list_reviews")).reviews.filter(
+    (r) => r.year === period.year,
+  );
+  assert.equal(rows.length, 3);
+  assert.deepEqual(
+    rows.filter((r) => r.is_current).map((r) => r.id),
+    [a.id],
+  );
+  assert.equal((await start("ok")).id, a.id);
+  assert.deepEqual(
+    (await agent.ok("get_insights", { year: period.year })).outcomes.map(
+      (x) => x.text,
+    ),
+    ["Spring walk"],
+  );
+  const separate = await ownerRequest(other, "reflections", period);
+  assert.notEqual(separate.id, a.id);
+  assert.notEqual(
+    (
+      await ownerRequest(owner, "reflections", {
+        ...period,
+        period: "mid_year",
+      })
+    ).id,
+    a.id,
+  );
+});
+
+test("journal merges by control, rejects overlapping drafts and rolls back an entire save or upgrade", async () => {
+  const review = { year: 2035, period: "year_end", mode: "quick" };
+  const { id } = await ownerRequest(owner, "reflections", review);
+  const save = (answers, expected, status = 200, extra = {}) =>
+    ownerRequest(owner, "save", { id, answers, expected, ...extra }, status);
+  const values = async () =>
+    (await agent.ok("get_review", { review_id: id })).review.answers;
+  const first = {
+    calendar: { January: "First" },
+    life_areas_past: { personal_growth: 9 },
+  };
+  const second = {
+    calendar: { February: "Second" },
+    life_areas_past: { work_career: 7 },
+  };
+  const missing = { calendar: null, life_areas_past: null };
+  await Promise.all([save(first, missing), save(second, missing)]);
+  const both = {
+    calendar: { January: "First", February: "Second" },
+    life_areas_past: { personal_growth: 9, work_career: 7 },
+  };
+  assert.deepEqual(await values(), both);
+  await save({ calendar: { January: "Revised", February: "Second" } }, both);
+  await save({ calendar: { January: "First", February: "Edited" } }, both);
+  assert.deepEqual((await values()).calendar, {
+    January: "Revised",
+    February: "Edited",
+  });
+  for (const [field, value] of Object.entries({
+    calendar: { January: "Other" },
+    life_areas_past: { personal_growth: 4 },
+  }))
+    await save({ [field]: value }, missing, 409);
+  const edits = { word_of_year: "Sun", accomplishments: ["A"] };
+  await save(edits, { word_of_year: null, accomplishments: null });
+  for (const [field, value] of Object.entries({
+    word_of_year: "Rain",
+    accomplishments: ["B"],
+  })) {
+    await save(
+      { gratitude: "rollback", [field]: value },
+      { gratitude: null, [field]: null },
+      409,
+      { completed: true },
+    );
+    await ownerRequest(
+      owner,
+      "upgrade",
+      {
+        id,
+        mode: "ok",
+        answers: { [field]: value },
+        expected: { [field]: null },
+      },
+      409,
+    );
+  }
+  const record = (await agent.ok("get_review", { review_id: id })).review;
+  assert.equal(record.completed, false);
+  assert.equal(record.successor_id, null);
+  assert.equal(record.answers.gratitude, undefined);
+  assert.deepEqual(record.answers.accomplishments, ["A"]);
+  assert.equal(record.answers.word_of_year, "Sun");
+  await save({ word_of_year: "Sun" }, {}, 400);
+  await ownerRequest(
+    other,
+    "save",
+    { id, answers: edits, expected: edits },
+    404,
+  );
+  const note = { ...key, year: review.year, context: "Current" };
+  await ownerRequest(owner, "rating-context", note);
+  await save({ gratitude: "rollback" }, { gratitude: null }, 409, {
+    contexts: [{ ...note, context: "Other", expected: "" }],
+  });
+  assert.equal((await values()).gratitude, undefined);
+  assert.equal(
+    (await agent.ok("get_rating_context", { year: review.year })).contexts[0]
+      .context,
+    "Current",
+  );
+  await save({}, {}, 200, {
+    contexts: [{ ...note, context: "Revised", expected: "Current" }],
+  });
+  assert.equal(
+    (await agent.ok("get_rating_context", { year: review.year })).contexts[0]
+      .context,
+    "Revised",
+  );
+});
+
+test("agent reviews compare only touched fields and evidence compares its source and year", async () => {
+  const year = 2036;
+  const review = { year, agent_name: "Mira" };
+  const write = (answers, expected, status = 200) =>
+    ownerRequest(
+      owner,
+      "agent-review",
+      { ...review, answers, expected },
+      status,
+    );
+  await Promise.all([
+    write({ reliability: 8 }, {}),
+    write({ mandate: "Keep" }, {}),
+  ]);
+  await write({ mandate: "Stale", reliability: 4 }, { reliability: 8 }, 409);
+  await write({ mandate: "New" }, { mandate: "Keep" });
+  await write({ mandate: "Stale" }, { mandate: "Keep" }, 409);
+  const source = "goals";
+  await ownerRequest(owner, "review-sources", { source, enabled: true });
+  const save = (excerpt, expected, status = 200) =>
+    ownerRequest(
+      owner,
+      "review-evidence",
+      { year, source, excerpt, expected },
+      status,
+    );
+  await save("One", "");
+  await save("Three", "One");
+  await save("Two", "One", 409);
+  const data = await ownerRequest(owner, "review-data");
+  assert.deepEqual(data.performance.find((r) => r.year === year).answers, {
+    mandate: "New",
+    reliability: 8,
+  });
+  assert.equal(data.evidence.find((r) => r.year === year).excerpt, "Three");
+});

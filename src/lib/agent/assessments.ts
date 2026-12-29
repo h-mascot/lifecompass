@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { Failure } from "../database";
+import { Failure, draftConflict } from "../database";
 import { getQuestionsForMode } from "../questions";
 import { LIFE_AREAS } from "../types";
 import { performanceQuestions, sources } from "../review-options";
@@ -49,6 +49,7 @@ type Submission = z.infer<typeof submission>;
 const slotSchema = z.strictObject(slot);
 type Slot = z.infer<typeof slotSchema>;
 const performanceInput = z.strictObject({
+  expected: z.record(z.string(), z.union([z.string(), rating])).optional(),
   year,
   agent_name: agentName,
   answers: z
@@ -61,7 +62,12 @@ const performanceInput = z.strictObject({
     .refine((v) => Object.keys(v).length > 0),
 });
 const sourceInput = z.strictObject({ source, enabled: z.boolean() });
-const evidenceInput = z.strictObject({ year, source, excerpt: text.max(2000) });
+const evidenceInput = z.strictObject({
+  year,
+  source,
+  excerpt: text.max(2000),
+  expected: z.string().max(2000).optional(),
+});
 
 function parse<T extends z.ZodType>(schema: T, raw: unknown) {
   const r = schema.safeParse(raw);
@@ -97,11 +103,13 @@ export async function supplyEvidence(
   const b = parse(evidenceInput, body);
   if (!(await activeSources(db, uid, true)).includes(b.source))
     throw new Failure(403, "Source is disabled");
-  await db.query(
-    `insert into review_evidence(user_id,source,year,excerpt) values($1,$2,$3,$4)
- on conflict(user_id,source,year) do update set excerpt=excluded.excerpt`,
-    [uid, b.source, b.year, b.excerpt],
+  const result = await db.query(
+    `insert into review_evidence as r(user_id,source,year,excerpt) values($1,$2,$3,$4)
+ on conflict(user_id,source,year) do update set excerpt=excluded.excerpt
+ where $5::text is null or r.excerpt=$5 or r.excerpt=excluded.excerpt`,
+    [uid, b.source, b.year, b.excerpt, b.expected],
   );
+  if (!result.rowCount) throw draftConflict();
   return { saved: true };
 }
 export async function savePerformance(
@@ -110,11 +118,17 @@ export async function savePerformance(
   body: unknown,
 ) {
   const b = parse(performanceInput, body);
-  await db.query(
+  const result = await db.query(
     `insert into agent_reviews as r(user_id,year,agent_name,answers) values($1,$2,$3,$4)
- on conflict(user_id,year,agent_name) do update set answers=r.answers || excluded.answers`,
-    [uid, b.year, b.agent_name, b.answers],
+ on conflict(user_id,year,agent_name) do update set answers=r.answers || excluded.answers
+ where $5::jsonb is null or not exists (
+   select from jsonb_each(excluded.answers) patch
+   where r.answers->patch.key is distinct from $5::jsonb->patch.key
+     and r.answers->patch.key is distinct from patch.value
+ )`,
+    [uid, b.year, b.agent_name, b.answers, b.expected],
   );
+  if (!result.rowCount) throw draftConflict();
   return { saved: true };
 }
 async function questions(

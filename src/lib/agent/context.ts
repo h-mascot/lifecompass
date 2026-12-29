@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { PoolClient } from "pg";
-import { Failure, journal } from "../database";
+import { Failure, draftConflict, journal } from "../database";
 import { QUESTIONS, getQuestionsForMode } from "../questions";
 import { LIFE_AREAS } from "../types";
 import { reviewId, reviewFields } from "./reviews";
@@ -14,6 +14,7 @@ const area_id = z.enum(LIFE_AREAS.map((a) => a.id));
 const context = z.string().max(4000);
 const key = { year, question_id, area_id };
 export const contextWrite = z.strictObject({ ...key, context });
+const ownerContext = contextWrite.extend({ expected: context.optional() });
 const list = z.array(z.string().trim().min(1).max(2000)).max(50);
 const imports = z.strictObject({
   year,
@@ -50,15 +51,19 @@ export async function putContext(
   input: unknown,
   overwrite = true,
 ) {
-  const parsed = contextWrite.safeParse(input);
+  const parsed = ownerContext.safeParse(input);
   if (!parsed.success) throw new Failure(400, "Invalid rating context");
-  const { year, question_id, area_id, context } = parsed.data;
+  const { year, question_id, area_id, context, expected } = parsed.data;
   const result = await db.query(
     `insert into rating_context as c(user_id,year,question_id,area_id,context) values($1,$2,$3,$4,$5)
  on conflict(user_id,year,question_id,area_id) do update set context=excluded.context
- where $6 and c.context is distinct from excluded.context returning xmax=0 as fresh`,
-    [uid, year, question_id, area_id, context, overwrite],
+ where $6 and (
+   ($7::text is null and c.context is distinct from excluded.context)
+   or c.context=$7 or ($7 is not null and c.context=excluded.context)
+ ) returning xmax=0 as fresh`,
+    [uid, year, question_id, area_id, context, overwrite, expected],
   );
+  if (!result.rowCount && expected !== undefined) throw draftConflict();
   return result.rows[0]?.fresh === true
     ? "inserted"
     : result.rowCount

@@ -283,6 +283,7 @@ async function handle(
     }
     if (["save", "upgrade", "reflections"].includes(action)) {
       const body = JSON.parse(raw);
+      if (action === "reflections") body.resume = true;
       const result = await api.write(action, body);
       if (result.reused) return json(result);
       if (body.contexts !== undefined) {
