@@ -215,6 +215,7 @@ export default function Dashboard() {
             onChange={(event) => {
               if (
                 tab !== "Today" &&
+                tab !== "Reviews" &&
                 (event.target as HTMLElement).closest("form")
               )
                 setPending(true);

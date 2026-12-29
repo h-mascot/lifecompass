@@ -136,8 +136,13 @@ export default function Compass({
         {...props}
         {...{
           period,
+          pending,
+          setPending,
           setPeriod: (p: string) => {
-            if (!busy && period !== p && discard()) setPeriod(p);
+            if (!busy && period !== p && discard()) {
+              say("");
+              setPeriod(p);
+            }
           },
           day,
         }}

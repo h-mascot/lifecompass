@@ -1,7 +1,7 @@
 import { AgentPerformance } from "./AgentReview";
 import { useState } from "react";
 import { fields, fmt, type Workspace } from "./workspace";
-import { rollup, type Day, type Plan } from "@/lib/plan";
+import { rollup, type Day, type Plan, type Review } from "@/lib/plan";
 import { quarter } from "@/lib/coach/signals.mjs";
 import { Icon } from "./Frame";
 
@@ -20,9 +20,91 @@ function Log({ d, plan, day }: { d: Day; plan: Plan; day: Visit["day"] }) {
     </button>
   );
 }
-export function Reviews({
-  state: { plan },
+type ReviewDraft = {
+  period: string;
+  pending: boolean;
+  setPending: (pending: boolean) => void;
+};
+
+function ReviewForm({
   period,
+  current,
+  pending,
+  setPending,
+  busy,
+  save,
+  revision,
+}: ReviewDraft &
+  Pick<Workspace, "busy" | "save"> & {
+    current?: Review;
+    revision: number;
+  }) {
+  const yearly = period.length === 4;
+  const [confirmed, setConfirmed] = useState(false);
+  return (
+    <form
+      onChange={(e) => {
+        const values = new FormData(e.currentTarget);
+        setConfirmed(false);
+        setPending(
+          values.get("reflection") !== (current?.reflection ?? "") ||
+            values.get("next") !== (current?.next ?? ""),
+        );
+      }}
+      onSubmit={async (e) => {
+        setConfirmed(await save("review", { period, ...fields(e) }, ""));
+      }}
+    >
+      <fieldset disabled={busy}>
+        <label>
+          Where did your time match your priorities?
+          <textarea
+            key={"reflection-" + revision}
+            name="reflection"
+            maxLength={2400}
+            rows={4}
+            required
+            defaultValue={current?.reflection}
+            placeholder="Point to a day that tells the story."
+          />
+        </label>
+        <label>
+          What will you own next {yearly ? "year" : "quarter"}?
+          <textarea
+            key={"next-" + revision}
+            name="next"
+            maxLength={1000}
+            rows={2}
+            required
+            defaultValue={current?.next}
+            placeholder="One change you can keep."
+          />
+        </label>
+        <div className="between reviewActions">
+          <span role="status" className={pending ? "draftStatus" : "muted"}>
+            {pending
+              ? "Unsaved changes"
+              : confirmed
+                ? "Review saved to history"
+                : current
+                  ? "Saved · editable"
+                  : ""}
+          </span>
+          <button className="primary">
+            {current ? "Update" : "Save"} {yearly ? "yearly" : "quarterly"}{" "}
+            review
+          </button>
+        </div>
+      </fieldset>
+    </form>
+  );
+}
+
+export function Reviews({
+  state: { plan, revision },
+  period,
+  pending,
+  setPending,
   setPeriod,
   day,
   today,
@@ -31,7 +113,8 @@ export function Reviews({
   save,
   go,
 }: Workspace &
-  Pick<Visit, "day"> & { period: string; setPeriod: (p: string) => void }) {
+  ReviewDraft &
+  Pick<Visit, "day"> & { setPeriod: (p: string) => void }) {
   const yearly = period.length === 4;
   const year = period.slice(0, 4);
   const years = Array.from(
@@ -133,45 +216,18 @@ export function Reviews({
                 <p>{prior.next}</p>
               </div>
             )}
-            <form
+            <ReviewForm
               key={period}
-              onSubmit={(e) =>
-                save(
-                  "review",
-                  { period, ...fields(e) },
-                  period + " review saved to history.",
-                )
-              }
-            >
-              <fieldset disabled={busy}>
-                <label>
-                  Where did your time match your priorities?
-                  <textarea
-                    name="reflection"
-                    maxLength={2400}
-                    rows={4}
-                    required
-                    defaultValue={current?.reflection}
-                    placeholder="Point to a day that tells the story."
-                  />
-                </label>
-                <label>
-                  What will you own next {yearly ? "year" : "quarter"}?
-                  <textarea
-                    name="next"
-                    maxLength={1000}
-                    rows={2}
-                    required
-                    defaultValue={current?.next}
-                    placeholder="One change you can keep."
-                  />
-                </label>
-                <button className="primary">
-                  {current ? "Update" : "Save"}{" "}
-                  {yearly ? "yearly" : "quarterly"} review
-                </button>
-              </fieldset>
-            </form>
+              {...{
+                period,
+                current,
+                pending,
+                setPending,
+                busy,
+                save,
+                revision,
+              }}
+            />
           </section>
           {yearly && (
             <button onClick={() => go("Timeline")}>

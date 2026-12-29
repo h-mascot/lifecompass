@@ -84,9 +84,35 @@ try {
       assert.equal(response.status(), 200, await response.text());
       await page
         .getByRole("status")
-        .filter({ hasText: /saved|linked|Accepted|Dismissed|complete/ })
+        .filter({ hasText: /\bsaved|linked|Accepted|Dismissed|complete/ })
         .first()
         .waitFor();
+    }
+    const reviewStatus = page.locator("form [role=status]");
+    async function checkReviewDraft(kind, original, replacement, otherPeriod) {
+      const next = page.locator("textarea[name=next]");
+      const reflection = page.locator("textarea[name=reflection]");
+      const savedText = await reflection.inputValue();
+      assert.equal(await reviewStatus.innerText(), "Review saved to history");
+      await reflection.fill(savedText + " Another thought.");
+      assert.equal(await reviewStatus.innerText(), "Unsaved changes");
+      await reflection.fill(savedText);
+      assert.equal(await reviewStatus.innerText(), "Saved · editable");
+      await next.fill(replacement);
+      assert.equal(await reviewStatus.innerText(), "Unsaved changes");
+      assert.equal(await page.getByText(/saved to history/i).count(), 0);
+      const warning = page.waitForEvent("dialog");
+      const navigate = click(otherPeriod);
+      await (await warning).dismiss();
+      await navigate;
+      assert.equal(await next.inputValue(), replacement);
+      assert.equal(await reviewStatus.innerText(), "Unsaved changes");
+      await next.fill(original);
+      assert.equal(await reviewStatus.innerText(), "Saved · editable");
+      await next.fill("  " + replacement + "  ");
+      await saved("Update " + kind + " review");
+      assert.equal(await next.inputValue(), replacement);
+      assert.equal(await reviewStatus.innerText(), "Review saved to history");
     }
     try {
       await page.goto(base + "/auth", { waitUntil: "networkidle" });
@@ -217,18 +243,39 @@ try {
         .fill("A quiet morning made the first page possible.");
       const next = "Keep Tuesdays free until ten.";
       await page.locator("textarea[name=next]").fill(next);
+      assert.equal(await reviewStatus.innerText(), "Unsaved changes");
       await saved("Save quarterly review");
+      const revised = "Keep Saturday free until ten.";
+      await checkReviewDraft("quarterly", next, revised, "Year");
+      await page.locator("textarea[name=next]").fill(next);
+      await saved("Update quarterly review");
       await click("Year");
+      assert.equal(await page.getByText(/saved to history/i).count(), 0);
+      assert.equal(await reviewStatus.innerText(), "");
       await text(next).waitFor();
       await text(did).waitFor();
       await page
         .locator("textarea[name=reflection]")
         .fill("My notes became a working draft.");
-      await page
-        .locator("textarea[name=next]")
-        .fill("Share the first draft with two local readers.");
+      const commitment = "Share the first draft with two local readers.";
+      await page.locator("textarea[name=next]").fill(commitment);
       await saved("Save yearly review");
+      await checkReviewDraft(
+        "yearly",
+        commitment,
+        "Read the draft to Ari.",
+        "Q1",
+      );
       await screen("year");
+      await field("Review year").selectOption("2025");
+      assert.equal(await page.getByText(/saved to history/i).count(), 0);
+      assert.equal(await reviewStatus.innerText(), "");
+      await field("Review year").selectOption("2026");
+      assert.equal(
+        await page.locator("textarea[name=next]").inputValue(),
+        "Read the draft to Ari.",
+      );
+      await click("Q4");
       await click("Today");
       for (const [i, line] of [
         "Wrapped up client invoices.",

@@ -286,13 +286,17 @@ header {
   height: 16px;
   flex: none;
 }
-.daily .draftStatus {
+.draftStatus {
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--rust);
 }
-.daily .muted {
+.daily .muted,
+.reviewActions .muted {
   font-size: 0.83rem;
+}
+.reviewActions button {
+  margin-left: auto;
 }
 .tally h2 {
   font-size: 1.72rem;
