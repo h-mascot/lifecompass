@@ -14,10 +14,13 @@ function highlight(value: string, q: string) {
         .map((t, i) => (i % 2 ? <mark key={i}>{t}</mark> : t))
     : value;
 }
-const tabs = ["Timeline", "Insights", "Search", "Import", "Print"];
+import { Frame, mainTabs } from "@/components/Frame";
+import Compass from "@/components/Compass";
+import type { State } from "@/lib/plan";
 export default function Dashboard() {
   const [data, set] = useState<Journal>(),
-    [tab, view] = useState("Timeline"),
+    [tab, view] = useState("Today"),
+    [state, setState] = useState<State>(),
     [id, select] = useState(""),
     [focus, point] = useState(""),
     [msg, say] = useState(""),
@@ -39,14 +42,17 @@ export default function Dashboard() {
   }, [dirty]);
   async function leave(t: string) {
     if (dirty && !(await submit("save", { id, answers: draft }))) return;
-    if (t === "logout") await submit("logout", {});
+    if (t === "Sign out") await submit("logout", {});
     else go(t);
   }
   const [hits, results] = useState<Answer[]>(),
     [q, term] = useState("");
   useEffect(() => {
-    api("journal")
-      .then(set)
+    Promise.all([api("journal"), api("plan")])
+      .then(([j, s]) => {
+        set(j);
+        setState(s);
+      })
       .catch((e) => say(String(e)));
   }, []);
   useEffect(() => {
@@ -73,6 +79,7 @@ export default function Dashboard() {
         return;
       }
       set(await api("journal"));
+      if (action === "import") setState(await api("plan"));
       results(undefined);
       updateDraft({});
       if (action === "import")
@@ -91,7 +98,8 @@ export default function Dashboard() {
       lock(false);
     }
   }
-  if (!data) return <p role="status">{msg || "Opening your journal…"}</p>;
+  if (!data || !state)
+    return <p role="status">{msg || "Opening your journal…"}</p>;
   const all = entries(data);
   const previous = new Set(all.map((r) => r.upgraded_from));
   const rows = all.filter((r) => !previous.has(r.id));
@@ -122,52 +130,52 @@ export default function Dashboard() {
     </>
   );
   return (
-    <>
-      <nav className="row no-print">
-        {tabs.map((t) => (
-          <button
-            key={t}
-            aria-pressed={tab === t}
-            disabled={busy}
-            onClick={() => leave(t)}
-          >
-            {t}
-          </button>
-        ))}
-        <button disabled={busy} onClick={() => leave("logout")}>
-          Sign out
-        </button>
-      </nav>
+    <Frame {...{ tab, busy, leave }}>
       <p className="status" role="status">
         {msg}
       </p>
+      {mainTabs.includes(tab) && (
+        <Compass
+          {...{ state, setState, tab, go, journal: data, busy, lock, say }}
+        />
+      )}
       {tab === "Timeline" && (
         <>
-          <small>PERSONAL ARCHIVE · {years.length} YEARS</small>
+          <small>
+            Personal archive · {years.length}{" "}
+            {years.length === 1 ? "year" : "years"}
+          </small>
           <h1>Your timeline</h1>
-          <form
-            className="row panel"
-            onSubmit={(e) => {
-              e.preventDefault();
-              submit(
-                "reflections",
-                Object.fromEntries(new FormData(e.currentTarget)),
-              );
-            }}
-          >
-            <input
-              name="year"
-              aria-label="Year"
-              type="number"
-              min="1"
-              required
-              defaultValue={new Date().getFullYear()}
-            />
-            {filters}
-            <button className="primary" disabled={busy}>
-              Start reflection
-            </button>
-          </form>
+        </>
+      )}
+      {tab === "Today" && <h2 className="journalTitle">Yearly journal</h2>}
+      {(tab === "Timeline" || tab === "Today") && (
+        <form
+          className="row panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit(
+              "reflections",
+              Object.fromEntries(new FormData(e.currentTarget)),
+            );
+          }}
+        >
+          <input
+            name="year"
+            aria-label="Year"
+            type="number"
+            min="1"
+            required
+            defaultValue={new Date().getFullYear()}
+          />
+          {filters}
+          <button className="primary" disabled={busy}>
+            Start reflection
+          </button>
+        </form>
+      )}
+      {tab === "Timeline" && (
+        <>
           {!years.length && (
             <p>Choose a year to begin or import an existing journal.</p>
           )}
@@ -278,8 +286,9 @@ export default function Dashboard() {
         <section className="panel">
           <h1>Bring your journal</h1>
           <p>
-            Import a single account from SQL, JSON or this browser. Matching
-            records will be updated. Export a copy first.
+            Import one account from SQL, JSON or this browser. Matching answers
+            and plan entries will be updated. Model consent stays private to
+            this account. Export a copy first.
           </p>
           <form
             onSubmit={async (e) => {
@@ -288,7 +297,10 @@ export default function Dashboard() {
               await submit("import", await file.text());
             }}
           >
-            <input type="file" name="archive" required />
+            <label>
+              Journal file
+              <input type="file" name="archive" required />
+            </label>
             <button className="primary" disabled={busy}>
               Import file
             </button>
@@ -326,6 +338,6 @@ export default function Dashboard() {
           ))}
         </>
       )}
-    </>
+    </Frame>
   );
 }

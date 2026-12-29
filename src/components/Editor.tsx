@@ -28,7 +28,7 @@ function Field({
                 }
               >
                 <option disabled value="">
-                  Rate 1–10
+                  Rate 1 to 10
                 </option>
                 {Array.from({ length: 10 }, (_, i) => (
                   <option key={i}>{i + 1}</option>
