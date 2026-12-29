@@ -248,9 +248,11 @@ test("one bounded request treats journal instructions as data and rejects mixed 
 
 test("citations trim to twenty while keeping the target and a day, and chains are rejected", async (t) => {
   const h = history();
+  const today = Date.parse(`${h.today}T00:00:00Z`);
   h.days = Array.from({ length: 24 }, (_, i) => ({
     ...h.days[i % h.days.length],
     id: `extra-day-${i}`,
+    date: new Date(today - (23 - i) * 86400000).toISOString().slice(0, 10),
   }));
   const drift = {
     targetId: "q",
