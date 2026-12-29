@@ -83,7 +83,7 @@ psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE check_restored'
 pg_dump --format=custom --schema=public "$DATABASE_URL" > "$root/owner.dump"
 # PostgreSQL 14 includes CREATE SCHEMA public in a schema-selected dump.
 # The freshly created target already has it. Restore every object inside.
-pg_restore --list "$root/owner.dump" | sed '/ SCHEMA public /d' > "$root/restore.list"
+pg_restore --list "$root/owner.dump" | sed '/ SCHEMA - public /d' > "$root/restore.list"
 pg_restore --exit-on-error --use-list="$root/restore.list" --dbname="$restore_url" "$root/owner.dump"
 psql "$restore_url" -X -v ON_ERROR_STOP=1 -f tests/agent-restore.sql
 node tests/browser.mjs
