@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useDraft, DraftStatus, DraftConflicts } from "./Drafts";
 import { fmt, type Workspace } from "./workspace";
 import { rollup, type Day, type Plan, type Review } from "@/lib/plan";
-import { quarter } from "@/lib/coach/signals.mjs";
+import { quarter } from "@/lib/coach/calendar.mjs";
 import { Icon } from "./Frame";
 
 type Visit = { day: (d: string) => void; review: (p: string) => void };
@@ -285,13 +285,14 @@ export function History({
       node: (
         <div className="entry">
           <small>
-            {fmt(p.date)} · {p.verdict}
+            {fmt(p.date)}
+            {p.model ? " · " + p.verdict : ""}
           </small>
           <p>
             <strong>{p.text}</strong>
           </p>
           {p.reason}
-          {cite(p.evidence)}
+          {!!p.evidence.length && cite(p.evidence)}
         </div>
       ),
     })),
@@ -304,7 +305,7 @@ export function History({
           <small>
             {fmt(d.date)} · {d.status}
           </small>
-          <p>{d.text}</p>
+          {d.text && <p>{d.text}</p>}
           <strong>{d.nextStep}</strong>
           {cite(d.evidence)}
         </div>

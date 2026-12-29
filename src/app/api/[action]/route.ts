@@ -9,12 +9,14 @@ import { putContext } from "@/lib/agent/context";
 import { NextRequest, NextResponse } from "next/server";
 import {
   readPlan,
+  visibleHistory,
+  requireCoach,
   changePlan,
   restorePlan,
   date,
   proposed,
 } from "@/lib/planning";
-import { coachInput } from "@/lib/agent/plan-tools";
+import { coachInput, requireResult } from "@/lib/agent/plan-tools";
 import { type Analysis } from "@/lib/plan";
 import { evaluate } from "@/lib/coach/model.mjs";
 import { isIP } from "node:net";
@@ -237,7 +239,7 @@ async function handle(
            from agent_value_history where user_id=$1 order by id`,
           [uid],
         )
-      ).rows;
+      ).rows.map(visibleHistory);
       const md = req.nextUrl.searchParams.get("format") === "md";
       return new NextResponse(
         md
@@ -355,9 +357,13 @@ async function route(
         true,
       );
       // Never hold a database client while the optional inference request runs.
-      const analysis: Analysis = await evaluate(
-        { ...history, proposals: proposal ? [proposal] : [] },
-        { optIn: state.optIn && (!append || body.useModel === true) },
+      if (append && body.useModel !== true)
+        throw new Failure(403, "Model coaching is off for this request.");
+      const analysis: Analysis = requireResult(
+        await evaluate(
+          { ...history, proposals: proposal ? [proposal] : [] },
+          { optIn: state.optIn },
+        ),
       );
       if (proposal) {
         const checked = {
@@ -378,7 +384,9 @@ async function route(
         });
         return json({ analysis, state: updated });
       }
-      return json({ analysis, state });
+      const current = await transaction((db) => readPlan(db, uid), true);
+      requireCoach(current);
+      return json({ analysis, state: current });
     }
     if (req.method === "POST" && action === "import") {
       let dump;

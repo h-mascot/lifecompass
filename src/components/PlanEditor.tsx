@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { areas, journalAnswers, type Goal, type Aim } from "@/lib/plan";
-import { quarter, credits } from "@/lib/coach/signals.mjs";
+import { quarter, credits } from "@/lib/coach/calendar.mjs";
 import { DraftConflicts, DraftStatus, useDraft, useDrafts } from "./Drafts";
 import { type Workspace } from "./workspace";
 import { Icon } from "./Frame";

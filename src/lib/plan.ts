@@ -1,6 +1,6 @@
 import { display, type Journal } from "./journal";
 import { QUESTIONS } from "./questions";
-import { quarter, credits } from "./coach/signals.mjs";
+import { quarter, credits } from "./coach/calendar.mjs";
 
 export const areas = [
   "work",
@@ -39,6 +39,7 @@ export type Day = {
 export type Review = { period: string; reflection: string; next: string };
 export type Advice = { text: string; nextStep: string; evidence: string[] };
 export type Decision = Advice & {
+  recorded?: true;
   date: string;
   status: "accepted" | "dismissed" | "done";
 };
@@ -48,7 +49,7 @@ export type Alignment = {
   reason: string;
   evidence: string[];
 };
-export type Proposal = Alignment & { text: string; date: string };
+export type Proposal = Alignment & { model?: true; text: string; date: string };
 export type Plan = {
   purpose: string;
   aims: Aim[];
@@ -76,7 +77,7 @@ export type Findings = {
   recommendations: Advice[];
 };
 export type Analysis = {
-  mode: "model" | "local" | "fallback";
+  mode: "model" | "off" | "unavailable";
   result: Findings;
 };
 export const emptyPlan = (): Plan => ({

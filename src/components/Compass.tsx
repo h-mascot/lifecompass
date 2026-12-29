@@ -1,20 +1,8 @@
 "use client";
 import { useState, useEffect, useMemo } from "react";
 import { api, EditConflict } from "@/lib/client";
-import {
-  historyOf,
-  journalAnswers,
-  type Analysis,
-  type Findings,
-  type State,
-} from "@/lib/plan";
-import {
-  offset,
-  quarter,
-  active,
-  signals,
-  credits,
-} from "@/lib/coach/signals.mjs";
+import { journalAnswers, type Analysis, type State } from "@/lib/plan";
+import { offset, quarter, active, credits } from "@/lib/coach/calendar.mjs";
 import { useDraft, useDrafts, DraftStatus, DraftConflicts } from "./Drafts";
 import { Icon } from "./Frame";
 import PlanEditor from "./PlanEditor";
@@ -60,11 +48,8 @@ export default function Compass({
     return () => clearInterval(timer);
   }, [today, date, pending]);
   const plan = state.plan;
-  const local = useMemo(
-    () => signals(historyOf(plan, journal, today)) as Findings,
-    [plan, journal, today],
-  );
-  const findings = analysis?.result || local;
+  const findings =
+    state.configured && state.optIn ? analysis?.result : undefined;
   async function save(
     kind: string,
     value: unknown,
@@ -101,6 +86,7 @@ export default function Compass({
     }
   }
   async function check(proposal?: string) {
+    setAnalysis(undefined);
     lock(true);
     say("");
     try {
@@ -164,8 +150,7 @@ export default function Compass({
     );
   if (tab === "History")
     return <History {...props} {...{ day, review, historyDays }} />;
-  if (tab === "Coach")
-    return <Coach {...props} {...{ findings, mode: analysis?.mode, check }} />;
+  if (tab === "Coach") return <Coach {...props} {...{ findings, check }} />;
   return (
     <Today
       key={date}
@@ -178,7 +163,6 @@ export default function Compass({
             select(d);
           }
         },
-        findings,
         review,
       }}
     />
@@ -194,12 +178,10 @@ function Today({
   save,
   busy,
   journal,
-  findings,
   review,
 }: Workspace & {
   date: string;
   select: (d: string) => void;
-  findings: Findings;
   review: (p: string) => void;
 }) {
   const { plan } = state;
@@ -490,24 +472,6 @@ function Today({
               onClick={() => (thisWeek.length ? review(q) : go("Plan"))}
             >
               {thisWeek.length ? "Review " + q.slice(-2) : "Set a goal"}{" "}
-              <Icon name="Arrow" />
-            </button>
-          </section>
-          <section className="panel coachNote">
-            <small>
-              <Icon name="Coach" /> From your coach
-            </small>
-            <p>
-              {findings.drift[0]?.summary ||
-                findings.recommendations.find(
-                  (r) => !plan.decisions.some((d) => d.nextStep === r.nextStep),
-                )?.text ||
-                "Before taking on something new, what would you need to give up?"}
-            </p>
-            <button className="text" onClick={() => go("Coach")}>
-              {findings.drift.length
-                ? "See the evidence"
-                : "Check a commitment"}{" "}
               <Icon name="Arrow" />
             </button>
           </section>

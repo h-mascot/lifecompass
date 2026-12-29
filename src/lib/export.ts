@@ -71,11 +71,15 @@ export function markdown(
           ),
           "## Commitment checks",
           ...plan.proposals.map((a) =>
-            [a.date, a.text, a.verdict, a.reason, ...a.evidence].join(" · "),
+            [a.date, a.text, a.model && a.verdict, a.reason, ...a.evidence]
+              .filter(Boolean)
+              .join(" · "),
           ),
           "## Coaching decisions",
           ...plan.decisions.map((d) =>
-            [d.date, d.status, d.text, d.nextStep, ...d.evidence].join(" · "),
+            [d.date, d.status, d.text, d.nextStep, ...d.evidence]
+              .filter(Boolean)
+              .join(" · "),
           ),
         ]
       : []),

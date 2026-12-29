@@ -7,7 +7,7 @@ import { LIFE_AREAS } from "../types";
 import { performanceQuestions, sources } from "../review-options";
 import { reviewFields, reviewId, answerType } from "./reviews";
 import { ModelCall, tool } from "./tool";
-import { readPlan } from "../planning";
+import { readPlan, requireCoach } from "../planning";
 import { assessEvidence } from "../coach/model.mjs";
 import { limit } from "../auth";
 import { contexts } from "./context";
@@ -349,9 +349,7 @@ async function commit(
   return row.rows[0];
 }
 async function ownerEvidence(db: PoolClient, uid: string, year: number) {
-  const { optIn, configured } = await readPlan(db, uid, true);
-  if (!optIn || !configured)
-    throw new Failure(403, "Enable model coaching in Coach first");
+  requireCoach(await readPlan(db, uid, true));
   const enabled = await activeSources(db, uid, true);
   return (
     await db.query<Evidence>(
@@ -390,7 +388,7 @@ export async function prepareBuiltIn(
           evidence,
         });
       } catch {
-        throw new Failure(502, "Assessment unavailable. Try again later.");
+        throw new Failure(502, "Coach unavailable. Try again later.");
       }
     }
     const model = parse(

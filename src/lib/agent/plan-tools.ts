@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { ModelCall, tool, type Context } from "./tool";
-import { readPlan, changePlan, proposed, checkRevision } from "../planning";
-import { areas, historyOf, rollup } from "../plan";
+import { Failure } from "../database";
+import {
+  requireCoach,
+  readPlan,
+  changePlan,
+  proposed,
+  checkRevision,
+} from "../planning";
+import { type Analysis, areas, historyOf, rollup } from "../plan";
 import { evaluate } from "../coach/model.mjs";
 import { journal } from "../database";
 import { coachingRecords } from "./coaching";
@@ -56,12 +63,18 @@ export async function coachInput(
 ) {
   const state = await readPlan(db, uid);
   if (rev !== null) checkRevision(state, rev);
+  requireCoach(state);
   const data = await journal(db, uid).read();
   data.coaching_records = await coachingRecords(db, uid);
   return {
     state,
     history: historyOf(state.plan, data as unknown as Journal, today),
   };
+}
+export function requireResult(analysis: Analysis) {
+  if (analysis.mode !== "model")
+    throw new Failure(503, "Coach unavailable. Try again later.");
+  return analysis;
 }
 async function analyze(
   { db, user_id: uid, targets, scopes }: Context,
@@ -78,13 +91,16 @@ async function analyze(
     input.proposal === undefined ? null : proposed(input.proposal);
   return new ModelCall(async () => {
     await limit("coach:" + uid, 40);
-    const { mode, result } = await evaluate(
+    const analysis = await evaluate(
       { ...history, proposals: proposal ? [proposal] : [] },
       { optIn: state.optIn },
     );
     return async (db) => {
+      const current = await readPlan(db, uid);
+      checkRevision(current, input.revision);
+      requireCoach(current);
+      const { mode, result } = requireResult(analysis);
       if (!proposal) {
-        checkRevision(await readPlan(db, uid), input.revision);
         if (view === "recommendations")
           return { mode, recommendations: result.recommendations };
         return {

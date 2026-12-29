@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { coachingRecords } from "./agent/coaching";
+import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import {
   Failure,
@@ -17,8 +18,8 @@ import {
   type State,
   type Proposal,
 } from "./plan";
-import { active } from "./coach/signals.mjs";
-import { endpoint } from "./coach/model.mjs";
+import { active } from "./coach/calendar.mjs";
+import { configuredFor } from "./coach/model.mjs";
 
 function requireValid(ok: unknown, msg = "Check the plan fields"): asserts ok {
   if (!ok) throw new Failure(400, msg);
@@ -72,7 +73,7 @@ function unique<T>(rows: T[], key: (x: T) => string) {
 }
 // Rebuild from allowed properties on every write, including restores. No account
 // identifiers, network configuration or permission fields are part of a plan.
-function clean(p: Plan): Plan {
+function clean(p: Plan, importing = false): Plan {
   requireValid(
     p &&
       [p.aims, p.goals, p.days, p.reviews, p.proposals, p.decisions].every(
@@ -166,7 +167,8 @@ function clean(p: Plan): Plan {
     return {
       date: date(d.date),
       status: d.status,
-      text: str(d.text, "Recommendation", 700),
+      ...(d.recorded === true && !importing ? { recorded: true as const } : {}),
+      text: str(d.text, "Recommendation", 700, false),
       nextStep: str(d.nextStep, "Next step", 700),
       evidence: evidence(d.evidence),
     };
@@ -179,9 +181,15 @@ function clean(p: Plan): Plan {
       date: date(a.date),
       text: str(a.text, "Commitment"),
       proposalId: id(a.proposalId),
+      ...(a.model === true && !importing ? { model: true as const } : {}),
       verdict: a.verdict,
-      reason: str(a.reason, "Alignment reason", 700),
-      evidence: evidence(a.evidence),
+      reason: str(a.reason, "Alignment reason", 700, a.verdict !== "unclear"),
+      evidence:
+        a.verdict === "unclear" &&
+        Array.isArray(a.evidence) &&
+        !a.evidence.length
+          ? []
+          : evidence(a.evidence),
     };
   });
   unique(
@@ -208,7 +216,65 @@ function clean(p: Plan): Plan {
   );
   return plan;
 }
-export async function readPlan(
+// Old plans mixed rule and model output without provenance. Keep the
+// underlying owner data intact. Only project it at the read/write boundary.
+function commitment(p: Proposal): Proposal {
+  return p.model === true
+    ? p
+    : { ...p, verdict: "unclear", reason: "", evidence: [] };
+}
+function action(d: Plan["decisions"][number]) {
+  const { recorded, ...fields } = d;
+  return recorded ? fields : { ...fields, text: "" };
+}
+function visible(state: State): State {
+  const { plan } = state;
+  return {
+    ...state,
+    optIn: state.configured && state.optIn,
+    plan: {
+      ...plan,
+      proposals: plan.proposals.map(commitment),
+      decisions: plan.decisions
+        .filter((d) => d.recorded || d.status !== "dismissed")
+        .map(action),
+    },
+  };
+}
+export function visibleHistory(row: {
+  kind: string;
+  previous_value: unknown;
+  item_key: unknown;
+}) {
+  if (row.kind === "proposals")
+    return {
+      ...row,
+      previous_value: commitment(row.previous_value as Proposal),
+    };
+  if (row.kind === "decisions") {
+    const d = row.previous_value as Plan["decisions"][number];
+    if (!d.recorded && d.status === "dismissed")
+      return {
+        ...row,
+        item_key: {},
+        previous_value: { status: d.status, date: d.date },
+      };
+    return { ...row, previous_value: action(d) };
+  }
+  return row;
+}
+export function requireCoach(state: State) {
+  if (!state.configured || !state.optIn)
+    throw new Failure(
+      403,
+      "Model coaching is off." +
+        (state.configured ? " Enable it in Coach first." : ""),
+    );
+}
+export async function readPlan(db: PoolClient, uid: string, lock = false) {
+  return visible(await loadPlan(db, uid, lock));
+}
+async function loadPlan(
   db: PoolClient,
   uid: string,
   lock = false,
@@ -227,7 +293,7 @@ export async function readPlan(
   ).rows[0];
   return {
     revision: Number(row?.revision || 0),
-    configured: !!endpoint(),
+    configured: configuredFor(uid),
     optIn: row?.model_opt_in ?? false,
     plan: { ...emptyPlan(), ...row?.plan },
   };
@@ -239,7 +305,7 @@ async function store(db: PoolClient, uid: string, state: State) {
     [uid, state.plan, state.optIn],
   );
   state.revision++;
-  return state;
+  return visible(state);
 }
 function put<T>(list: T[], item: T, key: (item: T) => string) {
   const i = list.findIndex((t) => key(t) === key(item));
@@ -247,16 +313,35 @@ function put<T>(list: T[], item: T, key: (item: T) => string) {
   else list[i] = item;
 }
 export async function restorePlan(db: PoolClient, uid: string, input: Plan) {
-  const incoming = clean(input);
-  const state = await readPlan(db, uid, true);
+  const incoming = clean(input, true);
+  const state = await loadPlan(db, uid, true);
   const p = state.plan;
   if (incoming.purpose) p.purpose = incoming.purpose;
   for (const a of incoming.aims) put(p.aims, a, (x) => x.id);
   for (const g of incoming.goals) put(p.goals, g, (x) => x.id);
   for (const d of incoming.days) put(p.days, d, (x) => x.date);
   for (const r of incoming.reviews) put(p.reviews, r, (x) => x.period);
-  for (const d of incoming.decisions) put(p.decisions, d, (x) => x.nextStep);
-  for (const a of incoming.proposals) put(p.proposals, a, (x) => x.proposalId);
+  // Import cannot assert provenance. Replaying an unchanged export must
+  // also leave both trusted results and redacted originals untouched.
+  for (const d of incoming.decisions) {
+    const prior = p.decisions.find((x) => x.nextStep === d.nextStep);
+    if (!prior || !isDeepStrictEqual(action(prior), d))
+      put(p.decisions, d, (x) => x.nextStep);
+  }
+  for (const a of incoming.proposals) {
+    const prior = p.proposals.find((x) => x.proposalId === a.proposalId);
+    if (prior) {
+      const original = commitment(prior);
+      if (
+        isDeepStrictEqual(original, {
+          ...a,
+          ...(original.model && { model: true }),
+        })
+      )
+        continue;
+    }
+    put(p.proposals, a, (x) => x.proposalId);
+  }
   return store(db, uid, state);
 }
 export function checkRevision(state: State, rev: unknown) {
@@ -331,7 +416,7 @@ export async function changePlan(
   b: Change,
   proposal?: Proposal,
 ) {
-  const state = await readPlan(db, uid, true);
+  const state = await loadPlan(db, uid, true);
   if (!("expected" in b)) checkRevision(state, b.revision);
   else
     requireValid(
@@ -339,8 +424,10 @@ export async function changePlan(
       "Invalid draft type",
     );
   const p = state.plan;
-  if (proposal) p.proposals.push(proposal);
-  else
+  if (proposal) {
+    requireCoach(state);
+    p.proposals.push({ ...proposal, model: true });
+  } else
     switch (b.kind) {
       case "purpose":
         if ("expected" in b) {
@@ -437,7 +524,7 @@ export async function changePlan(
           ids.every((key) => known.has(key)),
           "Evidence is not in this journal",
         );
-        put(p.decisions, b.value, (x) => x.nextStep);
+        put(p.decisions, { ...b.value, recorded: true }, (x) => x.nextStep);
         break;
       }
       default:
