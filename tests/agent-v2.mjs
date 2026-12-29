@@ -948,3 +948,200 @@ test("agent reviews compare only touched fields and evidence compares its source
   });
   assert.equal(data.evidence.find((r) => r.year === year).excerpt, "Three");
 });
+
+test("browser saves merge concurrent controls under lock and reject only overlaps", async () => {
+  const change = (kind, value, expected, status = 200) =>
+    ownerRequest(owner, "plan", { kind, value, expected }, status);
+  const date = "2038-11-17";
+  const first = {
+    date,
+    did: "Read together",
+    note: "Rain",
+    energy: 3,
+    goalIds: [],
+  };
+  const missing = { ...first, did: "", note: "", energy: null };
+  await change("day", first, missing);
+  await Promise.all([
+    change("day", { ...first, did: "Walked together" }, first),
+    change("day", { ...first, note: "" }, first),
+    change(
+      "review",
+      { period: "2038-Q4", reflection: "Walking", next: "Keep Fridays" },
+      { period: "2038-Q4", reflection: "", next: "" },
+    ),
+  ]);
+  const before = await ownerRequest(owner, "plan");
+  const { id, ...day } = before.plan.days.find((d) => d.date === date);
+  assert.ok(id);
+  assert.deepEqual(day, { ...first, did: "Walked together", note: "" });
+  await change("day", { ...first, did: "Lost update", energy: 1 }, first, 409);
+  assert.deepEqual(await ownerRequest(owner, "plan"), before);
+  await change("day", day, first);
+  const purpose = (await ownerRequest(owner, "plan")).plan.purpose;
+  await change("purpose", "Teach our family history.", purpose);
+  await change("purpose", "Different", purpose, 409);
+  assert.equal(
+    (await change("purpose", "", "Teach our family history.")).plan.purpose,
+    "",
+  );
+  const aim = (
+    await change(
+      "aim",
+      { title: "Teach", why: "History", area: "family", horizon: "2040-12-31" },
+      null,
+    )
+  ).plan.aims.at(-1);
+  await ownerRequest(
+    other,
+    "plan",
+    { kind: "aim", value: aim, expected: aim },
+    404,
+  );
+  const parent = async (period) =>
+    (
+      await change(
+        "goal",
+        {
+          title: "Family stories",
+          level: "year",
+          period,
+          measure: "",
+          aimId: aim.id,
+          parentId: null,
+          targetPerWeek: null,
+        },
+        null,
+      )
+    ).plan.goals.at(-1);
+  const a = await parent("2038"),
+    b = await parent("2039");
+  const quarter = (
+    await change(
+      "goal",
+      {
+        ...a,
+        id: undefined,
+        parentId: a.id,
+        level: "quarter",
+        period: "2038-Q1",
+      },
+      null,
+    )
+  ).plan.goals.at(-1);
+  await change(
+    "goal",
+    { ...quarter, parentId: b.id, period: "2039-Q1" },
+    quarter,
+  );
+  const result = await change(
+    "goal",
+    { ...quarter, period: "2038-Q3" },
+    quarter,
+  );
+  assert.deepEqual(result.plan.goals.at(-1), {
+    ...quarter,
+    parentId: b.id,
+    period: "2039-Q3",
+  });
+});
+
+test("version guard blocks completion and notes before an explicit target choice", async () => {
+  const year = 2041;
+  const { id } = await ownerRequest(owner, "reflections", {
+    year,
+    period: "year_end",
+    mode: "quick",
+  });
+  await ownerRequest(owner, "save", {
+    id,
+    answers: { commitment: "Learn to sail" },
+  });
+  const successor = await ownerRequest(owner, "upgrade", { id, mode: "ok" });
+  const before = await ownerRequest(owner, "export");
+  const draft = {
+    id,
+    answers: { commitment: "Learn to ski" },
+    expected: { commitment: "Learn to sail" },
+    completed: true,
+    contexts: [{ ...key, year, context: "A day outdoors", expected: "" }],
+  };
+  await ownerRequest(owner, "save", { ...draft, requireCurrent: true }, 409);
+  assert.deepEqual(await ownerRequest(owner, "export"), before);
+  await ownerRequest(owner, "save", { ...draft, requireCurrent: false });
+  const data = await ownerRequest(owner, "journal");
+  assert.equal(data.reflections.find((r) => r.id === id).completed, true);
+  assert.equal(
+    data.reflections.find((r) => r.id === successor.id).completed,
+    false,
+  );
+  assert.equal(
+    data.responses.find((r) => r.reflection_id === successor.id).value,
+    "Learn to sail",
+  );
+});
+
+test("clearing is conditional and rejected input names its field", async () => {
+  const review = { agent_name: "Mira", year: 2040 };
+  const old = {
+    delivery: "Eight summaries",
+    judgment: "Good timing",
+    mandate: "Publish",
+    reliability: 8,
+  };
+  const clear = { delivery: "", judgment: "", mandate: "", reliability: 4 };
+  const write = (answers, expected, status = 200) =>
+    ownerRequest(
+      owner,
+      "agent-review",
+      { ...review, answers, expected },
+      status,
+    );
+  await write(old, {});
+  await write(clear, old);
+  await write({ mandate: "Retain" }, old, 409);
+  for (const [field, label] of [
+    ["mandate", "Next mandate"],
+    ["delivery", "Delivery"],
+    ["judgment", "Judgment"],
+    ["reliability", "Reliability"],
+  ]) {
+    const { error } = await write(
+      { [field]: field === "reliability" ? 11 : "x".repeat(2001) },
+      clear,
+      400,
+    );
+    assert.ok(error.includes(label));
+  }
+  const source = "goals";
+  await ownerRequest(owner, "review-sources", { source, enabled: true });
+  const save = (excerpt, expected, status = 200) =>
+    ownerRequest(
+      owner,
+      "review-evidence",
+      { year: review.year, source, excerpt, expected },
+      status,
+    );
+  await save("September", "");
+  await save("", "September");
+  await save("October", "September", 409);
+  const data = await ownerRequest(owner, "review-data");
+  assert.ok(
+    !data.evidence.some((e) => e.year === review.year && e.source === source),
+  );
+  assert.deepEqual(
+    data.performance.find((r) => r.year === review.year).answers,
+    clear,
+  );
+  const invalid = await ownerRequest(
+    owner,
+    "plan",
+    {
+      kind: "aim",
+      expected: null,
+      value: { area: "other", why: "", title: " ", horizon: "2038-12-31" },
+    },
+    400,
+  );
+  assert.match(invalid.error, /Aim/);
+});

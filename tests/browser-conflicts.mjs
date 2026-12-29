@@ -790,6 +790,7 @@ export async function verifyConflicts(
       if (year === 2025) {
         await capture(b, "choose-version", dialog);
         await click(dialog, "Keep editing");
+        await text(b, "Quick · Earlier version · 1").waitFor();
         assert.equal(await commitment.inputValue(), edit);
         await click(b, "Save");
         await dialog.waitFor();
@@ -838,6 +839,10 @@ export async function verifyConflicts(
         "version choice, no premature writes and target verified",
       );
     }
+    assert.deepEqual(
+      conflicts.slice(4 + editors.length),
+      Array(6).fill("/api/save"),
+    );
     assert.deepEqual(errors, []);
     console.log(
       width,

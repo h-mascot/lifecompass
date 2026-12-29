@@ -40,7 +40,7 @@ function str(s: string, field: string, max = 500, required = true) {
       (!required || s.trim()) &&
       !s.includes("\0"),
     field +
-      (required && !s?.trim?.()
+      (required && typeof s === "string" && !s.trim()
         ? " is required"
         : " must be valid text up to " + max + " characters"),
   );
@@ -263,7 +263,7 @@ export function checkRevision(state: State, rev: unknown) {
   if (rev !== state.revision)
     throw new Failure(
       409,
-      "Your plan has changed. Reload to see the latest version.",
+      "Your plan has changed. Compare with the latest version before saving.",
     );
 }
 // A browser form supplies the original record, never a plan revision.
@@ -302,6 +302,25 @@ function mergeItem<T extends Record<string, unknown>>(
         Object.hasOwn(original, key) && Object.hasOwn(proposed, key),
         "Missing plan field " + key,
       );
+  }
+  // The quarter picker edits Q1..Q4. The year and aim come from the
+  // linked yearly goal, so changing parent and quarter are independent.
+  if (change.kind === "goal" && saved.level === "quarter") {
+    const quarter = (row: Record<string, unknown>) => {
+      const { period, ...fields } = row;
+      return { ...fields, period: String(period).slice(5) };
+    };
+    const merged = mergeFields(
+      quarter(original),
+      quarter(proposed),
+      quarter(saved),
+    );
+    const linked = merged.parentId === saved.parentId ? saved : proposed;
+    return {
+      ...saved,
+      ...merged,
+      period: String(linked.period).slice(0, 5) + merged.period,
+    };
   }
   return mergeFields(original, proposed, saved) as T;
 }

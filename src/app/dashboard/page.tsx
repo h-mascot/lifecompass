@@ -53,6 +53,9 @@ function Workspace() {
     [focus, point] = useState(""),
     [msg, say] = useState(""),
     [busy, lock] = useState(false);
+  // A cancelled choice changes the label, but must not turn the next save
+  // into implicit permission to write to an earlier version.
+  const [superseded, setSuperseded] = useState(false);
   const [choice, setChoice] = useState<VersionChoice>();
   const [reviewData, setReviewData] = useState<ReviewData>();
   const all = data ? entries(data) : [];
@@ -100,6 +103,7 @@ function Workspace() {
       document.getElementById("q-" + focus)?.scrollIntoView();
   }, [focus, tab, id]);
   function go(t: string, daysOnly = false, year?: string) {
+    setSuperseded(false);
     setJournalYear(year);
     setHistoryDays(daysOnly);
     view(t);
@@ -145,7 +149,8 @@ function Workspace() {
           api("review-data"),
         ]);
         const versions = entries(journal);
-        const saved = versions.find((r) => r.id === target!.id);
+        const targetId = target.id;
+        const saved = versions.find((r) => r.id === targetId);
         if (!saved)
           throw Error("Reflection unavailable. Your draft is still here.");
         if (action === "save" && target.is_current && !saved.is_current) {
@@ -159,6 +164,7 @@ function Workspace() {
             throw Error("Could not find the current reflection. Try again.");
           // Keep the original baseline and the requested action, including
           // Finish or a pending navigation. Only a choice retries the write.
+          setSuperseded(true);
           target = await new Promise<Entry | undefined>((choose) =>
             setChoice({ earlier: saved, current, choose }),
           );
@@ -171,9 +177,11 @@ function Workspace() {
           }
           continue;
         }
+        setSuperseded(false);
         set({ ...journal, coaching_records: data.coaching_records });
         setReviewData(reviews);
         if (saved.id !== id) {
+          point("");
           form.retarget("journal:" + saved.id);
           select(saved.id);
         }
@@ -233,6 +241,7 @@ function Workspace() {
             " conflicts merged",
         );
       else if (action === "save") {
+        setSuperseded(false);
         form.commit("journal:" + result.id);
         select(result.id);
       } else open(result.id);
@@ -374,7 +383,7 @@ function Workspace() {
           <Editor
             key={id}
             {...{
-              entry,
+              entry: superseded ? { ...entry, is_current: false } : entry,
               rows,
               focus,
               submit,
