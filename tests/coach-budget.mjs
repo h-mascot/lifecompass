@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import { Client } from "pg";
@@ -248,8 +248,22 @@ test("operator approval is one-shot and scoring charges are idempotent", async (
 
 test("authenticated HTTP and MCP requests stop at the cap before the fake model", async (t) => {
   assert.ok(process.env.BASE_URL, "scripts/check must supply BASE_URL");
-  const { session, signup, issue, client } = await import("./mcp-client.mjs");
-  const user = await signup("model10@example.test", randomUUID());
+  const { session, issue, client } = await import("./mcp-client.mjs");
+  const modelUid = "00000000-0000-4000-8000-000000000010";
+  const token = randomBytes(32).toString("hex");
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  await db.query("delete from users where id=$1", [modelUid]);
+  await db.query(
+    "insert into users(id,email,password_hash) values($1,'model10@example.test','synthetic')",
+    [modelUid],
+  );
+  await db.query("insert into compass_plans(user_id) values($1)", [modelUid]);
+  await db.query(
+    `insert into sessions(token_hash,user_id,expires_at,last_seen_at)
+     values($1,$2,clock_timestamp()+interval '1 hour',clock_timestamp())`,
+    [tokenHash, modelUid],
+  );
+  const user = { email: "model10@example.test", cookie: "lc_session=" + token };
   const planResponse = await session(user, "plan");
   const plan = await planResponse.json();
   const consent = await session(user, "plan", {
@@ -258,9 +272,6 @@ test("authenticated HTTP and MCP requests stop at the cap before the fake model"
     value: true,
   });
   assert.equal(consent.status, 200);
-  const modelUid = (
-    await db.query("select id from users where email='model10@example.test'")
-  ).rows[0].id;
   const month = monthString();
   await db.query(
     `insert into coach_budget_months(month,cap_micros,spent_micros,reserved_micros)
