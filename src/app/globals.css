@@ -224,6 +224,9 @@ form.row > * {
   flex: 1 1 145px;
   margin: 0 !important;
 }
+form.row > select[name="period"] {
+  flex-basis: 14rem;
+}
 .panel {
   padding: clamp(18px, 2.45vw, 30px);
   background: var(--paper);

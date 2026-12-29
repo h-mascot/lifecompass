@@ -1,13 +1,8 @@
 import { Pool, PoolClient } from "pg";
 import type { Dump } from "./import/sql";
-import { getQuestionsForMode } from "./questions";
+import { reflectionProgress } from "./journal";
 import type { Mode } from "./types";
 
-function hasContent(value: unknown): boolean {
-  if (value && typeof value === "object")
-    return Object.values(value).some(hasContent);
-  return value != null && String(value).trim().length > 0;
-}
 const shared = globalThis as typeof globalThis & { lifePool?: Pool };
 export function pool() {
   if (!process.env.DATABASE_URL) throw new Error("Missing database");
@@ -123,6 +118,33 @@ on conflict (user_id${keys[table].map((k) => "," + k).join("")}) do update set $
         else conflicts++;
       }
     }
+    // Preserve explicit legacy progress. Missing values depend on the merged
+    // answers, including any the owner already had before this import.
+    const derive = new Set(dump.responses.map((a) => a.reflection_id));
+    for (const r of dump.reflections) {
+      if (r.progress == null) derive.add(r.id);
+      else derive.delete(r.id);
+    }
+    if (derive.size) {
+      const merged = await query(
+        `select r.id, r.mode, r.completed,
+          (select jsonb_object_agg(a.question_id, a.value) from responses a
+           where a.user_id=$1 and a.reflection_id=r.id) as answers
+         from reflections r where r.user_id=$1 and r.id=any($2::text[])`,
+        [...derive],
+      );
+      await query(
+        `update reflections r set progress=p.percent
+         from unnest($2::text[], $3::int[]) as p(id, percent)
+         where r.user_id=$1 and r.id=p.id and r.progress is distinct from p.percent`,
+        merged.rows.map((r) => r.id),
+        merged.rows.map((r) =>
+          r.completed
+            ? 100
+            : reflectionProgress(r.mode, r.answers ?? {}).percent,
+        ),
+      );
+    }
     const summary = { inserted, conflicts };
     await query(
       "insert into import_audits(user_id,summary) values($1,$2)",
@@ -233,17 +255,13 @@ where $5::boolean or responses.value=excluded.value`,
           );
       }
     }
-    const questions = getQuestionsForMode(
-      action === "upgrade" ? b.mode : source.mode,
-    );
     const saved = await query(
-      "select value from responses where user_id=$1 and reflection_id=$2 and question_id=any($3::text[])",
+      "select jsonb_object_agg(question_id, value) as answers from responses where user_id=$1 and reflection_id=$2",
       b.id,
-      questions.map((q) => q.id),
     );
-    const progress = Math.floor(
-      (saved.rows.filter((r) => hasContent(r.value)).length * 100) /
-        questions.length,
+    const { percent } = reflectionProgress(
+      action === "upgrade" ? b.mode : source.mode,
+      saved.rows[0].answers ?? {},
     );
     await query(
       `update reflections set updated_at=now(),completed=coalesce($3,completed),
@@ -252,7 +270,7 @@ progress=case when coalesce($3,completed) then 100 else $4::int end
 where user_id=$1 and id=$2`,
       b.id,
       b.completed,
-      progress,
+      percent,
     );
     return { id: b.id };
   }

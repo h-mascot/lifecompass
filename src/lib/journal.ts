@@ -1,4 +1,5 @@
 import type { CoachingRecord } from "./agent/coaching";
+import { getQuestionsForMode } from "./questions";
 import type { Mode, ReflectionPeriod } from "./types";
 export type Entry = {
   id: string;
@@ -23,6 +24,21 @@ export type Journal = {
   achievements: { type: string }[];
   profiles: { full_name?: string }[];
 };
+export function hasContent(value: unknown): boolean {
+  if (value && typeof value === "object")
+    return Object.values(value).some(hasContent);
+  return value != null && String(value).trim().length > 0;
+}
+
+export function reflectionProgress(mode: Mode, answers: Entry["answers"]) {
+  const questions = getQuestionsForMode(mode);
+  const answered = questions.filter((q) => hasContent(answers[q.id])).length;
+  return {
+    label: `${answered} of ${questions.length} answered`,
+    percent: Math.floor((answered * 100) / questions.length),
+  };
+}
+
 export function entries(data: Journal) {
   return data.reflections.map((r) => ({
     ...r,

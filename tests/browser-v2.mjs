@@ -31,6 +31,26 @@ try {
     const click = (name) => button(name).click();
     const field = (name) => page.getByLabel(name, { exact: true });
     const text = (s) => page.getByText(s, { exact: true });
+    const dailyStatus = page.locator(".daily [role=status]");
+    async function checkPeriods() {
+      for (const value of ["q1", "mid_year", "year_end"]) {
+        await field("Period").selectOption(value);
+        const fits = await field("Period").evaluate((select) => {
+          const style = getComputedStyle(select);
+          const ctx = document.createElement("canvas").getContext("2d");
+          ctx.font =
+            style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+          const label = select.selectedOptions[0].textContent;
+          const width =
+            select.clientWidth -
+            parseFloat(style.paddingLeft) -
+            parseFloat(style.paddingRight) -
+            20;
+          return ctx.measureText(label).width <= width;
+        });
+        assert.ok(fits, value + " needs space for the label and arrow");
+      }
+    }
     async function screen(view, all = true) {
       await page.evaluate(() => document.fonts.ready);
       await page.evaluate(() => scrollTo(0, 0));
@@ -77,6 +97,15 @@ try {
       await click("Sign up");
       await button("Start reflection").waitFor();
       await screen("empty", false);
+      await checkPeriods();
+      await click("Print");
+      assert.equal(await button("Print / Save PDF").count(), 0);
+      await screen("empty-print");
+      await click("Start a reflection");
+      await checkPeriods();
+      await click("Print");
+      await click("Import journal");
+      await field("Journal file").waitFor();
       for (const tab of ["Plan", "Reviews", "History", "Coach"]) {
         await click(tab);
         await screen("empty-" + tab.toLowerCase());
@@ -95,8 +124,11 @@ try {
               year,
               period: "year_end",
               mode: "quick",
-              completed: true,
+              completed: year !== 2025,
               responses: {
+                ...(year === 2025
+                  ? { three_words: ["Home", "Salt", "Air"] }
+                  : {}),
                 dreams: [dream, "Take the kids hiking every month"],
                 word_of_year: ["Listen", "Root", "Attention"][i],
                 commitment: purpose,
@@ -108,6 +140,24 @@ try {
       });
       await click("Import file");
       await page.getByText(/conflicts merged/).waitFor();
+      await page.reload({ waitUntil: "networkidle" });
+      await click("Timeline");
+      const imported = page
+        .locator(".entry")
+        .filter({ hasText: "5 of 8 answered" });
+      await imported.click();
+      await text("5 of 8 answered").waitFor();
+      await screen("imported-review", false);
+      await click("Save");
+      await text("Saved").waitFor();
+      await text("5 of 8 answered").waitFor();
+      await field("Gratitude").fill("Kind readers");
+      await text("6 of 8 answered").waitFor();
+      await text("Unsaved changes").waitFor();
+      await field("Gratitude").fill("");
+      await text("5 of 8 answered").waitFor();
+      await click("Timeline");
+      await imported.waitFor();
       await click("Today");
       await click("Plan from my answers");
       await screen("onboarding");
@@ -151,6 +201,10 @@ try {
         .getByRole("textbox", { name: "What did you do?" })
         .pressSequentially(did, { delay: 85 });
       await page.getByRole("checkbox", { name: q }).check();
+      await page
+        .locator("input[name=note]")
+        .fill("A late call cut my writing time in half.");
+      assert.equal(await dailyStatus.innerText(), "Unsaved changes");
       await saved("Save review");
       const elapsed = Date.now() - start;
       assert.ok(elapsed < 120000);
@@ -185,6 +239,8 @@ try {
         "Read through the holiday post.",
       ].entries()) {
         await page.locator(".week button").nth(i).click();
+        assert.equal(await dailyStatus.innerText(), "About a minute");
+        assert.equal(await page.getByText(/Review saved/).count(), 0);
         await page
           .getByRole("textbox", { name: "What did you do?" })
           .fill(line);
@@ -211,6 +267,10 @@ try {
       await screen("quarter");
       await click("Coach");
       await text("Where you drifted").waitFor();
+      await page
+        .locator(".suggestion")
+        .getByText(/You wrote .*late call/)
+        .waitFor();
       await page.locator("summary").first().click();
       await page
         .locator("details[open]")
@@ -240,6 +300,18 @@ try {
         .waitFor();
       await click("Days");
       await page.getByText(did).click();
+      assert.equal(await dailyStatus.innerText(), "Saved · editable");
+      const note = page.locator("input[name=note]");
+      const previous = await note.inputValue();
+      await note.fill("");
+      assert.equal(await dailyStatus.innerText(), "Unsaved changes");
+      await note.fill(previous);
+      assert.equal(await dailyStatus.innerText(), "Saved · editable");
+      const tag = page.getByRole("checkbox", { name: q });
+      await tag.uncheck();
+      assert.equal(await dailyStatus.innerText(), "Unsaved changes");
+      await tag.check();
+      assert.equal(await dailyStatus.innerText(), "Saved · editable");
       assert.equal(
         await page
           .getByRole("textbox", { name: "What did you do?" })
@@ -249,6 +321,8 @@ try {
       await page
         .getByRole("textbox", { name: "What did you do?" })
         .fill("Wrote and revised the first page.");
+      assert.equal(await dailyStatus.innerText(), "Unsaved changes");
+      await screen("draft");
       const warning = page.waitForEvent("dialog");
       const navigate = click("Reviews");
       await (await warning).dismiss();
@@ -258,6 +332,7 @@ try {
         "Wrote and revised the first page.",
       );
       await saved("Update review");
+      assert.equal(await dailyStatus.innerText(), "Review saved");
       await click("Today");
       for (let i = 1; i <= 2; i++) {
         await page.locator(".week button").nth(i).click();
@@ -278,6 +353,13 @@ try {
       await screen("insights");
       await click("Search");
       await screen("search");
+      await page.getByPlaceholder("Search answers").fill("revised");
+      await click("Find");
+      await button("View daily history").waitFor();
+      await screen("search-empty");
+      await click("View daily history");
+      assert.equal(await button("Days").getAttribute("aria-pressed"), "true");
+      await text("Wrote and revised the first page.").waitFor();
       await click("Import");
       await screen("import");
       await click("Print");

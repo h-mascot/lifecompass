@@ -286,6 +286,11 @@ header {
   height: 16px;
   flex: none;
 }
+.daily .draftStatus {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--rust);
+}
 .daily .muted {
   font-size: 0.83rem;
 }

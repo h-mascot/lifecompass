@@ -5,7 +5,7 @@ type Annotations = {
   notes: ReviewData["contexts"];
   annotate: (note: ReviewData["contexts"][number]) => void;
 };
-import { Entry, display } from "@/lib/journal";
+import { Entry, display, reflectionProgress } from "@/lib/journal";
 import { getQuestionsForMode } from "@/lib/questions";
 import { LIFE_AREAS, MONTHS, Question } from "@/lib/types";
 function Field({
@@ -170,12 +170,12 @@ export default function Editor({
   }
   return (
     <>
-      <div className="row">
-        <h1>
-          {entry.year} · {entry.mode}
-        </h1>
-        <span>{entry.progress}% saved</span>
-      </div>
+      <small>
+        {reflectionProgress(entry.mode, { ...entry.answers, ...draft }).label}
+      </small>
+      <h1>
+        {entry.year} · {entry.mode}
+      </h1>
       <div className="segments">
         <button aria-pressed={!compare} onClick={() => toggle(false)}>
           Human mode

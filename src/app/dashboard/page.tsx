@@ -3,7 +3,14 @@ import { ReviewProvider } from "@/components/AgentReview";
 import type { ReviewData } from "@/lib/review-options";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
-import { display, entries, Answer, Journal } from "@/lib/journal";
+import {
+  display,
+  entries,
+  hasContent,
+  reflectionProgress,
+  type Answer,
+  type Journal,
+} from "@/lib/journal";
 import { MODE_INFO, PERIOD_INFO } from "@/lib/types";
 import { QUESTIONS } from "@/lib/questions";
 import Editor from "@/components/Editor";
@@ -23,6 +30,7 @@ import type { State } from "@/lib/plan";
 export default function Dashboard() {
   const [data, set] = useState<Journal>(),
     [tab, view] = useState("Today"),
+    [historyDays, setHistoryDays] = useState(false),
     [state, setState] = useState<State>(),
     [id, select] = useState(""),
     [focus, point] = useState(""),
@@ -91,7 +99,8 @@ export default function Dashboard() {
     if (tab === "Write" && focus)
       document.getElementById("q-" + focus)?.scrollIntoView();
   }, [focus, tab, id]);
-  function go(t: string) {
+  function go(t: string, daysOnly = false) {
+    setHistoryDays(daysOnly);
     view(t);
     say("");
     window.scrollTo(0, 0);
@@ -161,6 +170,8 @@ export default function Dashboard() {
   if (!data || !state || !reviewData)
     return <p role="status">{msg || "Opening your journal…"}</p>;
   const all = entries(data);
+  const printable =
+    tab === "Print" ? all.filter((r) => hasContent(r.answers)) : [];
   const previous = new Set(all.map((r) => r.upgraded_from));
   const rows = all.filter((r) => !previous.has(r.id));
   const entry = all.find((r) => r.id === id);
@@ -202,7 +213,10 @@ export default function Dashboard() {
         {mainTabs.includes(tab) && (
           <div
             onChange={(event) => {
-              if ((event.target as HTMLElement).closest("form"))
+              if (
+                tab !== "Today" &&
+                (event.target as HTMLElement).closest("form")
+              )
                 setPending(true);
             }}
           >
@@ -211,6 +225,7 @@ export default function Dashboard() {
                 state,
                 setState,
                 tab,
+                historyDays,
                 go,
                 journal: data,
                 busy,
@@ -286,7 +301,7 @@ export default function Dashboard() {
                           ? "Earlier version"
                           : r.completed
                             ? "Complete"
-                            : r.progress + "%"}
+                            : reflectionProgress(r.mode, r.answers).label}
                         <em>{display(r.answers.word_of_year)}</em>
                       </button>
                     ))}
@@ -330,7 +345,8 @@ export default function Dashboard() {
           ))}
         {tab === "Search" && (
           <>
-            <h1>Find a memory</h1>
+            <small>Yearly journal</small>
+            <h1>Search reflections</h1>
             <form
               className="panel row"
               onSubmit={async (e) => {
@@ -364,7 +380,15 @@ export default function Dashboard() {
                 Find
               </button>
             </form>
-            {hits?.length === 0 && <p>No matching answers</p>}
+            {hits?.length === 0 && (
+              <section className="panel">
+                <h2>No matching reflection answers</h2>
+                <p>Daily reviews live in History, under Days.</p>
+                <button onClick={() => go("History", true)}>
+                  View daily history
+                </button>
+              </section>
+            )}
             {hits?.map((a, i) => (
               <button
                 key={i}
@@ -417,10 +441,43 @@ export default function Dashboard() {
         )}
         {tab === "Print" && (
           <>
-            <button className="primary no-print" onClick={() => window.print()}>
-              Print / Save PDF
-            </button>
-            {all.map((r) => (
+            <div className={printable.length ? "no-print heading" : ""}>
+              <div>
+                <small>Yearly journal</small>
+                <h1>Print reflections</h1>
+              </div>
+              {printable.length > 0 && (
+                <button className="primary" onClick={() => window.print()}>
+                  Print / Save PDF
+                </button>
+              )}
+            </div>
+            {!printable.length && (
+              <section className="panel">
+                <h2>No answers to print yet</h2>
+                <p>
+                  Save an answer in your yearly journal or import past
+                  reflections. You can print your questions and answers together
+                  or save them as a PDF.
+                </p>
+                <div className="row no-print">
+                  {rows.length ? (
+                    <button
+                      className="primary"
+                      onClick={() => open(rows[rows.length - 1].id)}
+                    >
+                      Continue reflection
+                    </button>
+                  ) : (
+                    <button className="primary" onClick={() => go("Timeline")}>
+                      Start a reflection
+                    </button>
+                  )}
+                  <button onClick={() => go("Import")}>Import journal</button>
+                </div>
+              </section>
+            )}
+            {printable.map((r) => (
               <article key={r.id}>
                 <h2>
                   {r.year} · {r.period_label || PERIOD_INFO[r.period].name} ·{" "}

@@ -23,6 +23,7 @@ import Coach from "./Coach";
 import { citations, fields, fmt, localDate, type Workspace } from "./workspace";
 type Props = Omit<Workspace, "today" | "save" | "cite"> & {
   tab: string;
+  historyDays: boolean;
   pending: boolean;
   setPending: (flag: boolean) => void;
   discard: () => boolean;
@@ -35,6 +36,7 @@ export default function Compass({
   state,
   setState,
   tab,
+  historyDays,
   go,
   journal,
   busy,
@@ -141,16 +143,23 @@ export default function Compass({
         }}
       />
     );
-  if (tab === "History") return <History {...props} {...{ day, review }} />;
+  if (tab === "History")
+    return <History {...props} {...{ day, review, historyDays }} />;
   if (tab === "Coach")
     return <Coach {...props} {...{ findings, mode: analysis?.mode, check }} />;
   return (
     <Today
+      key={date}
       {...props}
       {...{
         date,
+        pending,
+        setPending,
         select: (d: string) => {
-          if (!busy && date !== d && discard()) select(d);
+          if (!busy && date !== d && discard()) {
+            say("");
+            select(d);
+          }
         },
         findings,
         review,
@@ -164,6 +173,8 @@ function Today({
   go,
   today,
   date,
+  pending,
+  setPending,
   select,
   save,
   busy,
@@ -172,6 +183,8 @@ function Today({
   review,
 }: Workspace & {
   date: string;
+  pending: boolean;
+  setPending: (flag: boolean) => void;
   select: (d: string) => void;
   findings: Findings;
   review: (p: string) => void;
@@ -182,6 +195,7 @@ function Today({
     (d) => d.date >= offset(today, -6) && d.date <= today,
   );
   const log = days.find((d) => d.date === date);
+  const [confirmed, setConfirmed] = useState(false);
   const goals = plan.goals.filter((g) => active(g, date));
   const entries = journalAnswers(journal);
   const prior =
@@ -293,17 +307,28 @@ function Today({
             })}
           </div>
           <form
-            key={date}
+            onChange={(e) => {
+              const data = new FormData(e.currentTarget);
+              const selected = data.getAll("goal");
+              const saved = log?.goalIds ?? [];
+              setConfirmed(false);
+              setPending(
+                data.get("did") !== (log?.did ?? "") ||
+                  data.get("note") !== (log?.note ?? "") ||
+                  selected.length !== saved.length ||
+                  saved.some((id) => !selected.includes(id)),
+              );
+            }}
             onSubmit={async (e) => {
               const goalIds = new FormData(e.currentTarget).getAll("goal");
               const { did, note } = fields(e);
-              await save(
+              setConfirmed(false);
+              const ok = await save(
                 "day",
                 { date, did, note, goalIds, energy: log?.energy ?? null },
-                "Review saved for " +
-                  fmt(date) +
-                  ". Your quarter and year are up to date.",
+                "",
               );
+              setConfirmed(ok);
             }}
           >
             <fieldset disabled={busy}>
@@ -348,11 +373,20 @@ function Today({
                 />
               </label>
               <div className="between">
-                <span className="muted">
-                  {log ? "Saved · editable" : "About a minute"}
+                <span
+                  className={pending ? "draftStatus" : "muted"}
+                  role="status"
+                >
+                  {pending
+                    ? "Unsaved changes"
+                    : confirmed
+                      ? "Review saved"
+                      : log
+                        ? "Saved · editable"
+                        : "About a minute"}
                 </span>
                 <button className="primary">
-                  <Icon name={log ? "Check" : "Pen"} />
+                  <Icon name={log && !pending ? "Check" : "Pen"} />
                   {log ? "Update review" : "Save review"}
                 </button>
               </div>

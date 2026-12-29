@@ -205,8 +205,9 @@ export function History({
   review,
   go,
   today,
-}: Workspace & Visit) {
-  const [filter, pick] = useState("All");
+  historyDays,
+}: Workspace & Visit & { historyDays: boolean }) {
+  const [filter, pick] = useState(historyDays ? "Days" : "All");
   const items = [
     ...plan.days.map((d) => ({
       tab: "Days",
