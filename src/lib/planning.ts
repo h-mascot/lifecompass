@@ -1,0 +1,314 @@
+import type { PoolClient } from "pg";
+import { randomUUID } from "node:crypto";
+import { Failure } from "./database";
+import { emptyPlan, areas, type Plan, type State, type Proposal } from "./plan";
+import { active } from "./coach/signals.mjs";
+import { endpoint } from "./coach/model.mjs";
+
+function requireValid(ok: unknown, msg = "Check the plan fields"): asserts ok {
+  if (!ok) throw new Failure(400, msg);
+}
+export function date(value: string) {
+  requireValid(
+    typeof value === "string" &&
+      /^\d{4}-\d\d-\d\d$/.test(value) &&
+      Number.isFinite(Date.parse(value)) &&
+      new Date(value).toISOString().slice(0, 10) === value,
+    "Choose a valid date",
+  );
+  return value;
+}
+function str(s: string, max = 500, required = true) {
+  requireValid(
+    typeof s === "string" &&
+      s.length <= max &&
+      (!required || s.trim()) &&
+      !s.includes("\0"),
+  );
+  return s.trim();
+}
+function id(s: string) {
+  requireValid(typeof s === "string" && /^[a-zA-Z0-9:_-]{1,80}$/.test(s));
+  return s;
+}
+function period(s: string, kind?: string) {
+  requireValid(
+    typeof s === "string" &&
+      /^\d{4}(-Q[1-4])?$/.test(s) &&
+      (!kind || kind === (s.length === 4 ? "year" : "quarter")),
+    "Choose the year and quarter",
+  );
+  return s;
+}
+function evidence(ids: string[]) {
+  requireValid(Array.isArray(ids) && ids.length && ids.length <= 50);
+  return ids.map((e) => str(e, 1024));
+}
+function unique<T>(rows: T[], key: (x: T) => string) {
+  requireValid(
+    new Set(rows.map(key)).size === rows.length,
+    "Duplicate plan entry",
+  );
+  return rows;
+}
+// Rebuild from allowed properties on every write, including restores. No account
+// identifiers, network configuration or permission fields are part of a plan.
+function clean(p: Plan): Plan {
+  requireValid(
+    p &&
+      [p.aims, p.goals, p.days, p.reviews, p.proposals, p.decisions].every(
+        Array.isArray,
+      ),
+  );
+  const aims = p.aims.map((a) => {
+    requireValid(areas.some((area) => area === a.area));
+    return {
+      id: id(a.id),
+      title: str(a.title, 200),
+      why: str(a.why, 500, false),
+      area: a.area,
+      horizon: date(a.horizon),
+    };
+  });
+  const goals = p.goals.map((g) => {
+    requireValid(g.level === "quarter" || g.level === "year");
+    requireValid(
+      aims.some((a) => a.id === g.aimId),
+      "Choose a long-term aim",
+    );
+    const n = g.targetPerWeek;
+    requireValid(
+      n === null || (Number.isInteger(n) && n >= 1 && n <= 7),
+      "Choose 1 to 7 sessions per week",
+    );
+    return {
+      id: id(g.id),
+      title: str(g.title, 200),
+      level: g.level,
+      period: period(g.period, g.level),
+      measure: str(g.measure, 500, false),
+      aimId: g.aimId,
+      parentId: g.parentId === null ? null : id(g.parentId),
+      targetPerWeek: n,
+    };
+  });
+  for (const g of goals) {
+    requireValid(
+      g.level === "year"
+        ? g.parentId === null
+        : goals.some(
+            (y) =>
+              y.id === g.parentId &&
+              y.level === "year" &&
+              y.aimId === g.aimId &&
+              y.period === g.period.slice(0, 4),
+          ),
+      "Link the quarter to a yearly goal under the same aim and year",
+    );
+  }
+  const days = p.days
+    .map((d) => {
+      const energy = d.energy;
+      requireValid(
+        energy === null ||
+          (Number.isInteger(energy) && energy >= 1 && energy <= 5),
+      );
+      requireValid(
+        Array.isArray(d.goalIds) &&
+          d.goalIds.every((key) =>
+            goals.some((g) => key === g.id && active(g, d.date)),
+          ),
+        "Pick a goal in the same period as this day",
+      );
+      return {
+        id: id(d.id),
+        date: date(d.date),
+        did: str(d.did, 1000),
+        note: str(d.note, 500, false),
+        goalIds: [...new Set(d.goalIds)],
+        energy,
+      };
+    })
+    .sort((a, b) => a.date.localeCompare(b.date));
+  unique(days, (d) => d.date);
+  const reviews = unique(
+    p.reviews.map((r) => ({
+      period: period(r.period),
+      reflection: str(r.reflection, 2400),
+      next: str(r.next, 1000),
+    })),
+    (r) => r.period,
+  );
+  const decisions = p.decisions.map((d) => {
+    requireValid(["accepted", "dismissed", "done"].includes(d.status));
+    return {
+      date: date(d.date),
+      status: d.status,
+      text: str(d.text, 700),
+      nextStep: str(d.nextStep, 700),
+      evidence: evidence(d.evidence),
+    };
+  });
+  const proposals = p.proposals.map((a) => {
+    requireValid(
+      ["misaligned", "aligned", "mixed", "unclear"].includes(a.verdict),
+    );
+    return {
+      date: date(a.date),
+      text: str(a.text),
+      proposalId: id(a.proposalId),
+      verdict: a.verdict,
+      reason: str(a.reason, 700),
+      evidence: evidence(a.evidence),
+    };
+  });
+  unique(
+    [
+      ...aims,
+      ...goals,
+      ...days,
+      ...proposals.map((a) => ({ id: a.proposalId })),
+    ],
+    (x) => x.id,
+  );
+  const plan = {
+    purpose: str(p.purpose, 1000, false),
+    aims,
+    goals,
+    days,
+    reviews,
+    proposals,
+    decisions,
+  };
+  requireValid(
+    Buffer.byteLength(JSON.stringify(plan)) <= 3500000,
+    "This plan is full. Export your journal.",
+  );
+  return plan;
+}
+export async function readPlan(
+  db: PoolClient,
+  uid: string,
+  lock = false,
+): Promise<State> {
+  if (lock)
+    await db.query(
+      "insert into compass_plans(user_id) values($1) on conflict(user_id) do nothing",
+      [uid],
+    );
+  const row = (
+    await db.query(
+      "select revision, model_opt_in, plan from compass_plans where user_id=$1" +
+        (lock ? " for update" : ""),
+      [uid],
+    )
+  ).rows[0];
+  return {
+    revision: Number(row?.revision || 0),
+    configured: !!endpoint(),
+    optIn: row?.model_opt_in ?? false,
+    plan: { ...emptyPlan(), ...row?.plan },
+  };
+}
+async function store(db: PoolClient, uid: string, state: State) {
+  state.plan = clean(state.plan);
+  await db.query(
+    "update compass_plans set plan=$2,model_opt_in=$3,revision=revision+1 where user_id=$1",
+    [uid, state.plan, state.optIn],
+  );
+  state.revision++;
+  return state;
+}
+function put<T>(list: T[], item: T, key: (item: T) => string) {
+  const i = list.findIndex((t) => key(t) === key(item));
+  if (i === -1) list.push(item);
+  else list[i] = item;
+}
+export async function restorePlan(db: PoolClient, uid: string, input: Plan) {
+  const incoming = clean(input);
+  const state = await readPlan(db, uid, true);
+  const p = state.plan;
+  if (incoming.purpose) p.purpose = incoming.purpose;
+  for (const a of incoming.aims) put(p.aims, a, (x) => x.id);
+  for (const g of incoming.goals) put(p.goals, g, (x) => x.id);
+  for (const d of incoming.days) put(p.days, d, (x) => x.date);
+  for (const r of incoming.reviews) put(p.reviews, r, (x) => x.period);
+  for (const d of incoming.decisions) put(p.decisions, d, (x) => x.nextStep);
+  for (const a of incoming.proposals) put(p.proposals, a, (x) => x.proposalId);
+  return store(db, uid, state);
+}
+export function checkRevision(state: State, rev: unknown) {
+  if (rev !== state.revision)
+    throw new Failure(
+      409,
+      "Your plan has changed. Reload to see the latest version.",
+    );
+}
+type Change = { revision: number } & (
+  | { kind: "purpose"; value: string }
+  | { kind: "consent"; value: boolean }
+  | { kind: "aim"; value: Plan["aims"][number] }
+  | { kind: "goal"; value: Plan["goals"][number] }
+  | { kind: "day"; value: Plan["days"][number] }
+  | { kind: "review"; value: Plan["reviews"][number] }
+  | { kind: "decision"; value: Plan["decisions"][number] }
+);
+export async function changePlan(
+  db: PoolClient,
+  uid: string,
+  b: Change,
+  proposal?: Proposal,
+) {
+  const state = await readPlan(db, uid, true);
+  checkRevision(state, b.revision);
+  const p = state.plan;
+  if (proposal) p.proposals.push(proposal);
+  else
+    switch (b.kind) {
+      case "purpose":
+        p.purpose = b.value;
+        break;
+      case "consent":
+        requireValid(
+          typeof b.value === "boolean" && (!b.value || state.configured),
+          "Model coaching is unavailable",
+        );
+        state.optIn = b.value;
+        break;
+      case "aim":
+      case "goal": {
+        const items = b.kind === "aim" ? p.aims : p.goals;
+        const item = b.value;
+        if (item.id && !items.some((x) => x.id === item.id))
+          throw new Failure(404, "Plan item unavailable");
+        const key = item.id || randomUUID();
+        if (b.kind === "aim") put(p.aims, { ...b.value, id: key }, (x) => x.id);
+        else put(p.goals, { ...b.value, id: key }, (x) => x.id);
+        break;
+      }
+      case "day": {
+        const d = b.value;
+        put(
+          p.days,
+          {
+            ...d,
+            id: p.days.find((x) => x.date === d.date)?.id || randomUUID(),
+          },
+          (x) => x.date,
+        );
+        break;
+      }
+      case "review":
+        put(p.reviews, b.value, (x) => x.period);
+        break;
+      case "decision":
+        put(p.decisions, b.value, (x) => x.nextStep);
+        break;
+      default:
+        throw new Failure(400, "Unknown plan change");
+    }
+  return store(db, uid, state);
+}
+export function proposed(text: unknown) {
+  return { id: randomUUID(), text: str(text as string) };
+}

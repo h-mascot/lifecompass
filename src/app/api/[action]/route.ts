@@ -1,4 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  readPlan,
+  changePlan,
+  restorePlan,
+  checkRevision,
+  date,
+  proposed,
+} from "@/lib/planning";
+import { historyOf, type Analysis } from "@/lib/plan";
+import { evaluate } from "@/lib/coach/model.mjs";
 import { isIP } from "node:net";
 import {
   allow,
@@ -121,7 +131,7 @@ async function login(
     password.length < 8 ||
     password.length > 1024
   )
-    throw new Failure(400, "Use 8–1024 characters");
+    throw new Failure(400, "Use 8 to 1024 characters");
   if (action === "signup") {
     const hash = await hashPassword(password);
     return transaction(async (db) => {
@@ -185,16 +195,18 @@ async function handle(
 ) {
   const api = journal(db, uid);
   if (req.method === "GET") {
+    if (action === "plan") return json(await readPlan(db, uid));
     if (action === "search")
       return json(await api.search(req.nextUrl.searchParams));
     if (action === "journal" || action === "export") {
       const data = await api.read();
       if (action === "journal") return json(data);
+      const { plan } = await readPlan(db, uid);
       const md = req.nextUrl.searchParams.get("format") === "md";
       return new NextResponse(
         md
-          ? markdown(data as unknown as Journal)
-          : JSON.stringify(data, null, 2),
+          ? markdown(data as unknown as Journal, plan)
+          : JSON.stringify({ ...data, compass: { version: 2, plan } }, null, 2),
         {
           headers: {
             "Cache-Control": "private, no-store",
@@ -210,6 +222,8 @@ async function handle(
       );
     }
   } else if (req.method === "POST") {
+    if (action === "plan")
+      return json(await changePlan(db, uid, JSON.parse(raw)));
     if (action === "logout") {
       await db.query(
         "delete from sessions where user_id=$1 and token_hash=$2",
@@ -249,6 +263,39 @@ async function route(
     ).rows[0]?.user_id;
     if (!uid) throw new Failure(401, "Sign in to continue");
     const raw = await readBody(req, action);
+    if (req.method === "POST" && action === "coach") {
+      const body = JSON.parse(raw);
+      const today = date(body.today);
+      const proposal =
+        body.proposal === undefined ? null : proposed(body.proposal);
+      await limit("coach:" + uid, 40);
+      const { state, history } = await transaction(async (db) => {
+        const state = await readPlan(db, uid);
+        checkRevision(state, body.revision);
+        const data = await journal(db, uid).read();
+        return {
+          state,
+          history: historyOf(state.plan, data as unknown as Journal, today),
+        };
+      }, true);
+      // Never hold a database client while the optional inference request runs.
+      const analysis: Analysis = await evaluate(
+        { ...history, proposals: proposal ? [proposal] : [] },
+        { optIn: state.optIn },
+      );
+      if (proposal) {
+        const checked = {
+          ...analysis.result.alignment[0],
+          date: today,
+          text: proposal.text,
+        };
+        const updated = await transaction((db) =>
+          changePlan(db, uid, body, checked),
+        );
+        return json({ analysis, state: updated });
+      }
+      return json({ analysis });
+    }
     if (req.method === "POST" && action === "import") {
       let dump;
       try {
@@ -256,7 +303,20 @@ async function route(
       } catch {
         throw new Failure(400, "Invalid archive. Import one owner at a time.");
       }
-      return json(await transaction((db) => journal(db, uid).restore(dump)));
+      const compass = raw.trimStart().startsWith("{")
+        ? JSON.parse(raw).compass
+        : undefined;
+      return json(
+        await transaction(async (db) => {
+          const summary = await journal(db, uid).restore(dump);
+          if (compass !== undefined) {
+            if (compass?.version !== 2)
+              throw new Failure(400, "Unsupported plan version");
+            await restorePlan(db, uid, compass.plan);
+          }
+          return summary;
+        }),
+      );
     }
     return await transaction(
       (db) => handle(db, req, action, uid, hash, raw),
