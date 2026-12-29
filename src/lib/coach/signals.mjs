@@ -179,6 +179,22 @@ export function advice(h, drift) {
   const result = drift.map((item) => {
     const target = targets.find((t) => t.id === item.targetId);
     const title = quoted(target);
+    if (item.kind === "stalled") {
+      const obstacle = h.days.findLast(
+        (d) =>
+          item.evidence.includes(d.id) &&
+          d.goalIds?.includes(target.id) &&
+          d.note?.trim(),
+      )?.note;
+      if (obstacle)
+        return {
+          text: `You wrote “${short(obstacle)}”. What would protect your next session?`,
+          nextStep:
+            `Block 25 minutes tomorrow for ${title} and mark that time unavailable` +
+            (/\bcalls?\b/i.test(obstacle) ? " for calls." : "."),
+          evidence: item.evidence,
+        };
+    }
     const choices = {
       orphan: [
         "Which longer aim earns the time you give " + title + "?",
@@ -200,9 +216,7 @@ export function advice(h, drift) {
             short(target.measure) +
             "” as your measure. What would move it tomorrow?"
           : "What would count as visible progress on " + title + "?",
-        "Reserve the first 25 minutes tomorrow for " +
-          title +
-          " before opening your inbox.",
+        "Reserve 25 minutes tomorrow for " + title + ".",
       ],
       neglect: [
         "Which commitment keeps displacing " + title + "?",

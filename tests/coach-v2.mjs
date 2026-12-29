@@ -39,6 +39,21 @@ test("the evaluation CLI and local product return the same dated evidence by day
   }
 });
 
+test("a stalled goal draws its question from the latest linked obstacle", () => {
+  const h = history();
+  const session = h.days.at(-2);
+  session.goalIds = ["q"];
+  session.note = "A late call cut my recording time in half.";
+  h.days.at(-1).note = "An unrelated delay.";
+  const [r] = signals(h).recommendations;
+  assert.ok(r.evidence.includes(session.id));
+  assert.match(r.text, /late call/);
+  assert.match(r.nextStep, /25 minutes.*boat builders/);
+  assert.doesNotMatch(r.text + r.nextStep, /unrelated|inbox/i);
+  session.note = "";
+  assert.doesNotMatch(signals(h).recommendations[0].text, /unrelated/);
+});
+
 test("credit flows up once per day, incomplete weeks and planned rest are not failures", () => {
   const h = history();
   assert.deepEqual(signals({ ...h, days: h.days.slice(-2) }).drift, []);
