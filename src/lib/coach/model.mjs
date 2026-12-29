@@ -44,7 +44,7 @@ export function endpoint(env = process.env) {
       model: MODEL,
       timeout: Math.min(
         45000,
-        Math.max(500, Number(env.COACH_TIMEOUT_MS) || 15000),
+        Math.max(500, Number(env.COACH_TIMEOUT_MS) || 40000),
       ),
     };
   } catch {

@@ -5,7 +5,8 @@ import { LIFE_AREAS, MONTHS } from "@/lib/types";
 import { useDraft } from "./Drafts";
 
 type Note = ReviewData["contexts"][number];
-const contextKey = (q: string, area: string) => "context:" + q + ":" + area;
+const contextKey = (q: string, area?: string | null) =>
+  "context:" + q + ":" + (area ?? "");
 
 // Track each editable control separately, including when a conflict or an
 // assessment refresh brings in newer values for the rest of the journal.
@@ -24,17 +25,27 @@ export function useJournalDraft(entry?: Entry, reviews?: ReviewData) {
         const field = q.id + ":" + id;
         saved[field] = values?.[id] ?? "";
         labels[field] = name;
-        if (q.type === "rating")
+        if (q.type === "rating") {
+          saved[contextKey(q.id, id)] = "";
           labels[contextKey(q.id, id)] = name + " context · " + entry?.year;
+        }
       }
     } else {
       saved[q.id] = q.type === "list" ? display(v).split("\n") : (v ?? "");
       labels[q.id] = q.title;
+      saved[contextKey(q.id)] = "";
+      labels[contextKey(q.id)] = q.title + " context · " + entry?.year;
     }
   }
   for (const n of reviews?.contexts ?? []) {
-    if (n.year === entry?.year)
+    if (n.year === entry?.year) {
       saved[contextKey(n.question_id, n.area_id)] = n.context;
+      labels[contextKey(n.question_id, n.area_id)] =
+        (n.area_id
+          ? LIFE_AREAS.find((a) => a.id === n.area_id)?.name + " context · "
+          : QUESTIONS.find((q) => q.id === n.question_id)?.title +
+            " context · ") + entry?.year;
+    }
   }
   const form = useDraft("journal:" + (entry?.id ?? ""), saved);
   const answers: Record<string, unknown> = {};
@@ -46,7 +57,7 @@ export function useJournalDraft(entry?: Entry, reviews?: ReviewData) {
       notes.push({
         year: entry.year,
         question_id: part,
-        area_id: area,
+        area_id: area || null,
         context: String(value),
         expected: String(saved[field] ?? ""),
       });
@@ -59,7 +70,7 @@ export function useJournalDraft(entry?: Entry, reviews?: ReviewData) {
   }
   function annotate(note: Note) {
     const key = contextKey(note.question_id, note.area_id);
-    form.edit({ [key]: note.context || (saved[key] == null ? undefined : "") });
+    form.edit({ [key]: note.context });
   }
   return { form, answers, notes, annotate, expected, labels };
 }

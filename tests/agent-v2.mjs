@@ -1202,3 +1202,37 @@ test("unlisted accounts cannot use either model route or receive legacy judgment
   const { verifyOff } = await import("./coach-off.mjs");
   await verifyOff(other, client(await issue(other, scopes, "Off check")));
 });
+
+test("non-rating context is shared through the existing context tools", async () => {
+  await ask("save_rating_context", {
+    year,
+    question_id: "dreams",
+    context: "These wishes came from time outside.",
+  });
+  const saved = await ask("get_rating_context", {
+    year,
+    question_id: "dreams",
+  });
+  assert.deepEqual(saved.contexts.at(-1), {
+    year,
+    question_id: "dreams",
+    area_id: null,
+    context: "These wishes came from time outside.",
+  });
+  await ask("import_rating_context", {
+    year,
+    data: { word_of_year_context: "A guiding word for the year." },
+  });
+  const imported = await ask("get_rating_context", {
+    year,
+    question_id: "word_of_year",
+  });
+  assert.deepEqual(imported.contexts, [
+    {
+      year,
+      question_id: "word_of_year",
+      area_id: null,
+      context: "A guiding word for the year.",
+    },
+  ]);
+});

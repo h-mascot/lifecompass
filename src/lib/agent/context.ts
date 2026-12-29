@@ -7,15 +7,35 @@ import { reviewId, reviewFields } from "./reviews";
 import { tool } from "./tool";
 
 const year = reviewFields.year;
-const question_id = z.enum(
-  QUESTIONS.filter((q) => q.type === "rating").map((q) => q.id),
-);
+const question_id = z.enum(QUESTIONS.map((q) => q.id));
 const area_id = z.enum(LIFE_AREAS.map((a) => a.id));
 const context = z.string().max(4000);
-const key = { year, question_id, area_id };
-export const contextWrite = z.strictObject({ ...key, context });
+const key = { year, question_id, area_id: area_id.nullish() };
+const contextWrite = z
+  .strictObject({ ...key, context })
+  .superRefine((value, check) => {
+    const question = QUESTIONS.find((q) => q.id === value.question_id);
+    if (question?.type === "rating" && !value.area_id)
+      check.addIssue({
+        code: "custom",
+        path: ["area_id"],
+        message: "required",
+      });
+    if (question?.type !== "rating" && value.area_id)
+      check.addIssue({
+        code: "custom",
+        path: ["area_id"],
+        message: "not allowed",
+      });
+  });
 const ownerContext = contextWrite.extend({ expected: context.optional() });
 const list = z.array(z.string().trim().min(1).max(2000)).max(50);
+const nonRatingContextKeys = Object.fromEntries(
+  QUESTIONS.filter((q) => q.type !== "rating").map((q) => [
+    q.id + "_context",
+    context.optional(),
+  ]),
+);
 const imports = z.strictObject({
   year,
   question_id: question_id.optional(),
@@ -23,6 +43,7 @@ const imports = z.strictObject({
   overwrite: z.boolean().optional(),
   data: z.strictObject({
     ...Object.fromEntries(LIFE_AREAS.map((a) => [a.id, context.optional()])),
+    ...nonRatingContextKeys,
     ...Object.fromEntries(
       QUESTIONS.filter((q) => q.type === "list").map((q) => [
         q.id + "_extra",
@@ -36,14 +57,15 @@ export async function contexts(
   uid: string,
   filter?: { year: number; question_id?: string; area_id?: string },
 ) {
-  return (
+  const rows = (
     await db.query(
-      `select year,question_id,area_id,context from rating_context where user_id=$1
+      `select year,question_id,nullif(area_id,'') as area_id,context from rating_context where user_id=$1
  and ($2::int is null or year=$2) and ($3::text is null or question_id=$3)
- and ($4::text is null or area_id=$4) order by year,question_id,area_id`,
+ and ($4::text is null or nullif(area_id,'')=$4) order by year,question_id,area_id`,
       [uid, filter?.year, filter?.question_id, filter?.area_id],
     )
   ).rows;
+  return rows;
 }
 export async function putContext(
   db: PoolClient,
@@ -59,6 +81,7 @@ export async function putContext(
         String(parsed.error.issues[0].path[0] ?? "fields").replaceAll("_", " "),
     );
   const { year, question_id, area_id, context, expected } = parsed.data;
+  const storedArea = area_id ?? "";
   const result = await db.query(
     `insert into rating_context as c(user_id,year,question_id,area_id,context) values($1,$2,$3,$4,$5)
  on conflict(user_id,year,question_id,area_id) do update set context=excluded.context
@@ -66,7 +89,7 @@ export async function putContext(
    ($7::text is null and c.context is distinct from excluded.context)
    or c.context=$7 or ($7 is not null and c.context=excluded.context)
  ) returning xmax=0 as fresh`,
-    [uid, year, question_id, area_id, context, overwrite, expected],
+    [uid, year, question_id, storedArea, context, overwrite, expected],
   );
   if (!result.rowCount && expected !== undefined) throw draftConflict();
   return result.rows[0]?.fresh === true
@@ -140,16 +163,26 @@ export async function importContexts(
     }
     if (counts.appended) await journal(db, uid).write("save", { id, answers });
   }
-  for (const [area_id, context] of Object.entries(data)) {
-    if (!extras.includes(area_id))
-      counts[
-        await putContext(
-          db,
-          uid,
-          { year, question_id, area_id, context },
-          overwrite,
-        )
-      ]++;
+  for (const [key, value] of Object.entries(data)) {
+    if (extras.includes(key) || value === undefined) continue;
+    const isQuestionContext = key.endsWith("_context");
+    const targetQuestion = isQuestionContext
+      ? key.slice(0, -"_context".length)
+      : question_id;
+    const targetArea = isQuestionContext ? undefined : key;
+    counts[
+      await putContext(
+        db,
+        uid,
+        {
+          year,
+          question_id: targetQuestion,
+          ...(targetArea === undefined ? {} : { area_id: targetArea }),
+          context: value,
+        },
+        overwrite,
+      )
+    ]++;
   }
   return counts;
 }
@@ -157,7 +190,7 @@ export const contextTools = [
   tool(
     "get_rating_context",
     "context:read",
-    "List rating context by year, optionally question and area.",
+    "List shared context by year, optionally question and life area. Non-rating questions have no area.",
     z.strictObject({
       year,
       question_id: question_id.optional(),
@@ -170,7 +203,7 @@ export const contextTools = [
   tool(
     "save_rating_context",
     "context:write",
-    "Save context separately from a rating score.",
+    "Save context separately from a rating or non-rating answer.",
     contextWrite,
     async ({ db, user_id }, b) => ({
       status: await putContext(db, user_id, b),
@@ -179,7 +212,7 @@ export const contextTools = [
   tool(
     "import_rating_context",
     "context:write",
-    "Import an area map and optional list extras. Set overwrite to replace context. Extras require reviews:write.",
+    "Import an area map, non-rating question context, and optional list extras. Use <question_id>_context keys for non-rating questions. Set overwrite to replace context. Extras require reviews:write.",
     imports,
     ({ db, user_id, scopes }, b) =>
       importContexts(db, user_id, b, scopes.includes("reviews:write")),

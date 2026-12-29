@@ -153,6 +153,8 @@ try {
         "My Wednesday walks became a habit.",
       );
       await field("Gratitude").fill("The view from the ridge.");
+      await page.locator("#q-gratitude fieldset summary").click();
+      await field("Gratitude context").fill("A note about the ridge.");
       await click("Save");
       await text("Saved").waitFor();
       const {
@@ -220,6 +222,10 @@ try {
       assert.equal(
         await field("Work & Career context").inputValue(),
         "A shorter work week helped.",
+      );
+      assert.equal(
+        await field("Gratitude context").inputValue(),
+        "A note about the ridge.",
       );
       await health.getByText(/October log/).click();
       await text("-2 vs you").waitFor();

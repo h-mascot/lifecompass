@@ -708,7 +708,7 @@ export async function verifyConflicts(
       assert.equal(await box.inputValue(), lines);
     await capture(b, "fifty-items", lists.first());
     const prose = b.locator(
-      'section[id^="q-"] textarea:not(.ratingLine textarea):not([placeholder="One thought per line"])',
+      'section[id^="q-"] fieldset > textarea:not([placeholder="One thought per line"])',
     );
     assert.ok((await prose.count()) >= 10);
     for (const box of await prose.all()) await box.fill("Change");
