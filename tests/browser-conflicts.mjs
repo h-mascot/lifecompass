@@ -1,21 +1,13 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 // Two live editors sharing one session. Neither tab reloads before its save.
 export async function verifyConflicts(
-  browser,
+  context,
   width,
   theme = "light",
   measure,
 ) {
-  const context = await browser.newContext({
-    viewport: { width, height: width === 390 ? 844 : 860 },
-    hasTouch: width === 390,
-    isMobile: width === 390,
-    colorScheme: theme,
-    reducedMotion: "reduce",
-  });
   const errors = [],
     conflicts = [];
   const base = process.env.BASE_URL;
@@ -33,7 +25,7 @@ export async function verifyConflicts(
   const page = async () => {
     const p = await context.newPage();
     p.setDefaultTimeout(8000);
-    await p.clock.setFixedTime(new Date("2026-12-29T12:00:00"));
+    await p.clock.setFixedTime(new Date("2027-12-29T12:00:00"));
     p.on("pageerror", (e) => errors.push(e.message));
     p.on("response", (r) => {
       if (r.status() === 409) conflicts.push(new URL(r.url()).pathname);
@@ -93,18 +85,18 @@ export async function verifyConflicts(
     );
     assert.match(
       explanation,
-      /every 2026 reflection for Health & Fitness, including earlier versions/,
+      /every 2027 reflection for Health & Fitness, including earlier versions/,
     );
     return box;
   };
+  const a = await page(),
+    b = await page();
+  const entries = b
+    .locator(".year")
+    .filter({ has: text(b, "2027") })
+    .locator(".entry");
   try {
-    const a = await page(),
-      b = await page();
-    await a.goto(base + "/auth", { waitUntil: "networkidle" });
-    await click(a, "Create account");
-    await field(a, "Email").fill(randomUUID() + "@example.test");
-    await field(a, "Password").fill(randomUUID());
-    await click(a, "Sign up");
+    await a.goto(base + "/dashboard");
     await button(a, "Start reflection").waitFor();
     await b.goto(base + "/dashboard");
     await field(b, "Mode").selectOption("deep");
@@ -124,7 +116,7 @@ export async function verifyConflicts(
     await reload(b);
     await click(b, "Resume Quick");
     await click(b, "Timeline");
-    assert.equal(await b.locator(".year .entry").count(), 1);
+    assert.equal(await entries.count(), 1);
     await text(b, "4 of 8 answered").first().waitFor();
     await capture(b, "resume");
     await click(b, "Insights");
@@ -185,7 +177,7 @@ export async function verifyConflicts(
     await save(a);
     await capture(a, "shared-note", noteA);
     await click(b, "Timeline");
-    await b.locator(".year .entry").filter({ hasText: "Quick" }).click();
+    await entries.filter({ hasText: "Quick" }).click();
     const noteB = await note(b);
     await noteB.fill("Hiking helped in April.");
     await field(b, "Health & Fitness").selectOption("8");
@@ -274,10 +266,10 @@ export async function verifyConflicts(
     await click(a, "Settings");
     await click(a, "Enable Written goals");
     const evidence = (p) =>
-      p.getByRole("textbox", { name: "Evidence for Written goals in 2026" });
+      p.getByRole("textbox", { name: "Evidence for Written goals in 2027" });
     await evidence(a).fill("Write one essay.");
     const saveEvidence = (p) =>
-      save(p, "Save evidence", "Written goals evidence saved for 2026");
+      save(p, "Save evidence", "Written goals evidence saved for 2027");
     await saveEvidence(a);
     await reload(b);
     await click(b, "Settings");
@@ -319,6 +311,6 @@ export async function verifyConflicts(
       "two-tab resume, all three journal save paths, shared note, list, word, mandate, refresh and evidence passed",
     );
   } finally {
-    await context.close();
+    await Promise.all([a.close(), b.close()]);
   }
 }

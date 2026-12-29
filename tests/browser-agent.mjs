@@ -1,3 +1,4 @@
+import { verifyConflicts } from "./browser-conflicts.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -33,11 +34,12 @@ try {
   await once(model, "listening");
   for (const width of [1280, 390]) {
     const height = width === 390 ? 844 : 860;
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: { width, height },
       colorScheme: "light",
       reducedMotion: "reduce",
     });
+    const page = await context.newPage();
     page.setDefaultTimeout(6000);
     await page.clock.setFixedTime(new Date("2026-12-29T12:00:00Z"));
     const errors = [];
@@ -254,6 +256,8 @@ try {
         /disabled/,
       );
       assert.deepEqual(errors, []);
+      // Continue in the same account, using a separate journal year.
+      await verifyConflicts(context, width);
       console.log(
         width,
         "passed: 20 lines, context, cited blind comparison, gap, built-in, performance, author, revocation, zero overflow or errors",
@@ -266,7 +270,7 @@ try {
       );
       throw e;
     } finally {
-      await page.close();
+      await context.close();
     }
   }
   assert.equal(packets.length, 2);

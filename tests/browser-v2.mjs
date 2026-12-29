@@ -1,4 +1,3 @@
-import { verifyConflicts } from "./browser-conflicts.mjs";
 import { verifyDrafts } from "./browser-drafts.mjs";
 import { chromium } from "playwright";
 import { randomUUID } from "node:crypto";
@@ -485,7 +484,6 @@ try {
       await findVersions();
       await openVersion("Quick · Earlier version", updated);
       await verifyDrafts(page, width);
-      await verifyConflicts(browser, width);
       await click("Today");
       await page.locator("[name=did]").fill("An unfinished day");
       const prompts = [];
