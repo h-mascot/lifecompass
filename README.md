@@ -26,6 +26,10 @@ JSON retains schema version 1 for journal readers and adds `compass.version = 2`
 
 For synthetic evaluation run `node scripts/coach-eval.mjs tests/fixtures/coach.json`. The CLI prints one JSON object with drift, alignment and recommendations. It uses no database. Supplying the model environment to this command authorizes sending that fixture. Leave the variables unset for local rules only. The production check uses a separate loopback test double and never forwards fixtures to an operator's endpoint.
 
+## Agent access and independent reviews
+
+Apply all migrations in order, including 010, 011 and 012. Sign in and use Settings to grant permissions to one agent at a time. Enable only approved evidence sources. Open a Timeline reflection in Agent mode for comparisons or Reviews → Year for the agent performance overview. The [connection guide](docs/agent-access.md) covers the 32 MCP tools, the counts-only context importer, longer lists and the separate assessor role. See [llms.txt](llms.txt) for scheduling and [the verification skill](skills/verify/SKILL.md) for API testing.
+
 ## Nightly backup
 
 Schedule `scripts/backup-to-glacier.sh` nightly, for example `15 2 * * * cd /srv/lifecompass && scripts/backup-to-glacier.sh` in a scheduler providing DATABASE_URL, BACKUP_KEY (high entropy, escrow separately), GLACIER_BACKUP_BUCKET (bucket name) and an AWS role with upload access. Install AWS CLI and a pg_dump version compatible with the database. Monitor exit status. Node streams AES-256-GCM archives (LC01, 16-byte salt, 12-byte nonce, ciphertext, 16-byte tag) with PBKDF2-SHA256 at 600,000 iterations. The dry run checks round trip and tamper rejection without AWS. Legacy CBC files are incompatible.

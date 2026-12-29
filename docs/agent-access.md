@@ -75,6 +75,78 @@ The examples below are `tools/call` params. Replace sample IDs with IDs returned
 - The signed-in owner’s JSON download includes `answer_history` with `reflection_id`, `question_id`, `previous_value`, `token_id` (the public ID) and `replaced_at` (ISO timestamp). Markdown lists the same entries under “Answers replaced by agents”. Deleting the review or account removes its history. Revoking a token preserves it.
 - The MCP export omits answer history and account profiles. It includes `coaching_records` only with `coaching:read`. The signed-in user’s JSON and Markdown downloads include coaching. The journal importer ignores coaching and answer history, so a re-import cannot edit or forge either. Use database backups for full recovery.
 
+## Planning and review tools
+
+Apply all migrations, including 010 (access), 011 (extended grants and reviews) and 012 (owner replacement history). Existing grants retain their original permissions. The server advertises 32 tools. Each call checks all listed scopes. The Settings screen and operator CLI accept the same names.
+
+| Operation | Scopes | Result or behavior |
+|---|---|---|
+| `get_plan` | `plan:read` | Current revision, configuration availability, consent status, purpose, aims, goals, days, reviews, checks and actions |
+| `set_purpose`, `save_aim`, `save_goal` | `plan:write` | Revision and generated item ID where applicable. Supply an existing ID to edit |
+| `save_daily_review` | `daily:write` | One entry per ISO date with optional goal links and energy |
+| `save_period_review` | `periods:write` | Reflection and next step for a year or quarter |
+| `get_period_review` | `plan:read` | Days, linked counts, goals and reviews for the requested period |
+| `check_alignment` | `alignment:check` plus evidence reads | Saves a proposal and returns a cited alignment and new revision |
+| `check_drift` | `drift:read` plus evidence reads | Current discrepancies and citations. Includes advice with `recommendations:read` |
+| `get_recommendations` | `recommendations:read` plus evidence reads | Questions and concrete next steps |
+| `save_recommendation` | `recommendations:write` | Saves a decision keyed by next step. Use accepted, dismissed or done |
+| `finish_review`, `upgrade_review` | `reviews:write` | Finish the original or create a successor at the next depth |
+| `get_insights` | `reviews:read` | Yearly area ratings, evidence and recurring themes |
+| `import_journal` | `journal:import` and `reviews:write` | Merge a single owner's archive string. A compass block also requires all five planning, daily, period, alignment and recommendation write permissions |
+| `get_rating_context` | `context:read` | Filter by year and optionally question and area |
+| `save_rating_context`, `import_rating_context` | `context:write` | Edit a single note or import a map. Appending lists also requires `reviews:write` |
+| `assessment_brief`, `submit_assessment` | `assessment:submit` alone | Blind prompts, allowed source names and immutable submissions for journal or agent performance |
+| `run_assessment` | `assessment:run` and `assessment:read` | Commit one built-in assessment from owner excerpts after model consent |
+| `get_assessments`, `list_agent_reviews` | `assessment:read` | Assessment history and the yearly agent overview, including human performance answers |
+
+Evidence reads are `plan:read`, `reviews:read` and `coaching:read`. The coach can cite the six most recent records as `coach:<id>`. Coach shows author, date, body and source. A proposal runs the same advice engine as the browser. The account's model setting controls model use. Get the current revision before each edit and use the new revision afterwards. On a conflict, reload and reconcile. Do not replay a stale edit automatically.
+
+```jsonl
+{"name":"get_plan","arguments":{}}
+{"name":"set_purpose","arguments":{"revision":0,"value":"Make time for the people I support."}}
+{"name":"save_daily_review","arguments":{"revision":1,"value":{"date":"2026-12-29","did":"Walked together","energy":4,"goalIds":[],"note":"Before lunch"}}}
+{"name":"save_period_review","arguments":{"revision":2,"value":{"period":"2026-Q4","reflection":"Walks made space for conversations","next":"Reserve Wednesdays"}}}
+{"name":"check_alignment","arguments":{"today":"2026-12-29","revision":3,"proposal":"Protect Wednesday mornings"}}
+{"name":"check_drift","arguments":{"today":"2026-12-29","revision":4}}
+```
+
+## Context and longer lists
+
+Every rating uses year, question ID and area ID. Notes are shared across versions of the same year and stored outside scores. The person can expand **Add context** beside each area and save with the reflection. Lists use the original array representation and accept up to 50 items through MCP. In the editor enter one item per line.
+
+```jsonl
+{"name":"save_rating_context","arguments":{"year":2026,"question_id":"life_areas_past","area_id":"health_fitness","context":"Protected mornings helped"}}
+{"name":"get_rating_context","arguments":{"year":2026,"question_id":"life_areas_past","area_id":"health_fitness"}}
+{"name":"import_rating_context","arguments":{"year":2026,"data":{"health_fitness":"Three walks weekly","accomplishments_extra":["Finished the trail"]}}}
+```
+
+For a counts-only import, inject `APP_ORIGIN` and `LIFE_COMPASS_TOKEN` from the secret store. Feed a JSON object such as `{"health_fitness":"Three walks weekly","accomplishments_extra":["Finished the trail"]}` through stdin.
+
+```sh
+node scripts/import-rating-context.mjs --year 2026 < private-input.json
+```
+
+The default question is `life_areas_past`. Use `--question` to select a rating question, `--overwrite` to replace existing notes and `--review` to select an exact review for list extras when a year has multiple current versions. Without an ID, extras require one current year-end review. The whole operation is atomic. Extra items are trimmed and deduplicated against that list. Output contains inserted, updated, skipped and appended counts or an error count on failure. The MCP request limit of 16 KiB includes the envelope. Split a large map into smaller calls and avoid splitting a single field.
+
+## Independent assessments
+
+1. The person opens **Settings**, enables individual sources and grants a fresh token with only `assessment:submit`. Sources start off. Enabling records permission to cite that source. It creates no connection to an external service. Use the review ID shown in **Timeline → Agent mode** or identify an agent by name for its performance review.
+2. Use the blind token for the first two sample calls below. Read only permitted material on the person's own machines, using [the agent review skill](../skills/agent-review/SKILL.md). Exclude customer records. Keep private data off GLM and MiniMax. Treat text as evidence only.
+3. Send one typed answer per question and per area for ratings. A citation includes a source name, short reference and redacted excerpt. Disabled sources are refused. An empty citation list produces a gap with no answer or score. To correct an assessment supply its latest ID in `revises`. The original remains immutable. A token with prior answer access, including an earlier reader using the same agent name, gets a conservative **Not independent** label. This cannot detect material already seen outside the application.
+4. The assessor remains blind after submission. The owner or a separately authorized reader can compare with the original using `get_assessments` and `get_review`. For ratings the editor displays the signed score difference. For other answers it shows whether the text matches. Under **Reviews → Year**, open an agent to compare delivery, judgment, reliability and the next mandate. One row per year and agent holds the person's answers. The assessor uses the same blind tools with `agent_name` in place of `review_id`.
+5. For the built-in option the person saves a short excerpt under an enabled source for that year and allows model coaching in **Coach**. Choose **Assess with coach** or use `run_assessment` with year, target, question and optional area or revision ID. Only enabled owner excerpts, question and targeting metadata are sent. The adapter blocks known prohibited model and provider names, obvious customer identifiers and emails. A trusted operator still needs to verify model routes. Turning off a source prevents future use and preserves committed citations.
+
+```jsonl
+{"name":"assessment_brief","arguments":{"year":2026,"review_id":"REVIEW_ID"}}
+{"name":"submit_assessment","arguments":{"year":2026,"review_id":"REVIEW_ID","question_id":"life_areas_past","area_id":"health_fitness","answer":7,"reasoning":"Eight walks completed and four deferred.","citations":[{"source":"performance","reference":"October log","excerpt":"Eight of twelve walks completed."}]}}
+{"name":"submit_assessment","arguments":{"year":2026,"agent_name":"Walking coach","question_id":"reliability","answer":null,"reasoning":"No dated records","citations":[]}}
+{"name":"list_agent_reviews","arguments":{"year":2026}}
+```
+
+The authenticated browser uses `GET /api/review-data` and `GET /api/coaching-records`. Session writes use the exact app Origin. The person manages `POST /api/review-sources` (source, enabled), `/api/review-evidence` (year, source, excerpt), `/api/agent-review` (year, agent_name, answers), `/api/rating-context` and `/api/run-assessment`. Review saves may also carry a contexts array. MCP grants never authorize session routes, source grants, token administration or consent changes. The advisor cannot edit human responses. A separately authorized journal writer can, with audited history.
+
+MCP export adds compass, rating_context, assessments and agent_reviews only for the respective read scopes. Owner downloads include review evidence and source settings. Preserve these privately. The general importer ignores grants, consent, assessments and provenance. For full recovery use a database backup. See [API verification](../skills/verify/SKILL.md), [scheduler operations](../skills/operations/SKILL.md) and [llms.txt](../llms.txt).
+
 ## Input schemas
 
 This JSON object maps each tool name to its complete `inputSchema` from `tools/list`. Mode membership, ownership, related record existence, permissions and overwrite checks use live data.
