@@ -118,6 +118,21 @@ export async function verifyOffScreen(page) {
   assert.equal(await page.locator("[name=proposal],.suggestion").count(), 0);
   await button("Manage agent access").click();
   await button("Create token").waitFor();
+  assert.equal(await page.locator('input[name="scope"]').count(), 14);
+  for (const scope of [
+    "alignment:check",
+    "drift:read",
+    "recommendations:read",
+    "assessment:run",
+  ])
+    assert.equal(await page.locator('input[value="' + scope + '"]').count(), 0);
+  await button("Enable Written goals").click();
+  await button("Disable Written goals").waitFor();
+  assert.equal(await page.getByLabel("Evidence year").count(), 0);
+  assert.equal(await page.locator('textarea[name="excerpt"]').count(), 0);
+  assert.equal(await button("Save evidence").count(), 0);
+  await button("Disable Written goals").click();
+  await button("Enable Written goals").waitFor();
   await button("Today").click();
 }
 

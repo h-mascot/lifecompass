@@ -262,6 +262,7 @@ function Workspace() {
   return (
     <ReviewProvider
       data={reviewData}
+      configured={state.configured}
       model={state.configured && state.optIn}
       refresh={refresh}
     >

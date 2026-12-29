@@ -1,9 +1,15 @@
 import { useDraft, DraftStatus } from "./Drafts";
-import { SourceSettings } from "./AgentReview";
+import { SourceSettings, useReview } from "./AgentReview";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
 
 import { permissions } from "@/lib/agent/permissions.mjs";
+const modelScopes = new Set([
+  "alignment:check",
+  "drift:read",
+  "recommendations:read",
+  "assessment:run",
+]);
 type Access = {
   tokens: {
     id: string;
@@ -24,12 +30,15 @@ type Access = {
 };
 
 export default function AgentSettings() {
+  const { configured } = useReview();
+  const available = (scope: string) => configured || !modelScopes.has(scope);
   const draft = useDraft("token", {
     agent: "",
     days: "30",
     scopes: [] as string[],
   });
-  const { agent, days, scopes } = draft.values;
+  const { agent, days } = draft.values;
+  const scopes = draft.values.scopes.filter(available);
   const exclusive = scopes.includes("assessment:submit");
   const [access, setAccess] = useState<Access>();
   const [secret, show] = useState("");
@@ -160,29 +169,31 @@ export default function AgentSettings() {
                 Use a separate token for a blind assessor. It can read prompts
                 and submit evidence, but cannot read your answers.
               </p>
-              {Object.entries(permissions).map(([scope, label]) => (
-                <label className="permission" key={scope}>
-                  <input
-                    type="checkbox"
-                    name="scope"
-                    value={scope}
-                    disabled={
-                      busy || (exclusive && scope !== "assessment:submit")
-                    }
-                    checked={scopes.includes(scope)}
-                    onChange={(e) =>
-                      draft.edit({
-                        scopes: !e.target.checked
-                          ? scopes.filter((s) => s !== scope)
-                          : scope === "assessment:submit"
-                            ? [scope]
-                            : [...scopes, scope],
-                      })
-                    }
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
+              {Object.entries(permissions)
+                .filter(([scope]) => available(scope))
+                .map(([scope, label]) => (
+                  <label className="permission" key={scope}>
+                    <input
+                      type="checkbox"
+                      name="scope"
+                      value={scope}
+                      disabled={
+                        busy || (exclusive && scope !== "assessment:submit")
+                      }
+                      checked={scopes.includes(scope)}
+                      onChange={(e) =>
+                        draft.edit({
+                          scopes: !e.target.checked
+                            ? scopes.filter((s) => s !== scope)
+                            : scope === "assessment:submit"
+                              ? [scope]
+                              : [...scopes, scope],
+                        })
+                      }
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
             </fieldset>
           </div>
           <div className="row">

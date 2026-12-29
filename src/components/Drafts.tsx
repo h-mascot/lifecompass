@@ -25,6 +25,7 @@ export function exitAfterLogout() {
 type Registry = {
   register: (key: string) => () => void;
   pending: boolean;
+  hasDraft: (scope: string) => boolean;
   mayLeave: (scope?: string, question?: string) => boolean;
 };
 const Drafts = createContext<Registry | null>(null);
@@ -48,16 +49,15 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [pending]);
+  const hasDraft = (scope: string) => keys.some((key) => key.startsWith(scope));
   function mayLeave(
     scope = "",
     question = "Leave without saving your changes?",
   ) {
-    return (
-      !keys.some((key) => key.startsWith(scope)) || window.confirm(question)
-    );
+    return !hasDraft(scope) || window.confirm(question);
   }
   return (
-    <Drafts.Provider value={{ register, pending, mayLeave }}>
+    <Drafts.Provider value={{ register, pending, hasDraft, mayLeave }}>
       {children}
     </Drafts.Provider>
   );

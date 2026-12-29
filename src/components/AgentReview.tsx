@@ -12,6 +12,7 @@ import { Icon } from "./Frame";
 
 type Reviews = {
   data: ReviewData;
+  configured: boolean;
   model: boolean;
   busy: boolean;
   refresh: () => Promise<void>;
@@ -22,11 +23,13 @@ export const useReview = () => useContext(ReviewContext)!;
 export function ReviewProvider({
   children,
   data,
+  configured,
   model,
   refresh,
 }: {
   children: ReactNode;
   data: ReviewData;
+  configured: boolean;
   model: boolean;
   refresh: () => Promise<void>;
 }) {
@@ -64,7 +67,7 @@ export function ReviewProvider({
   }
   return (
     <ReviewContext.Provider
-      value={{ data, model, busy, refresh: reload, change }}
+      value={{ data, configured, model, busy, refresh: reload, change }}
     >
       {error && (
         <p role="alert" className="status">
@@ -77,9 +80,9 @@ export function ReviewProvider({
 }
 
 export function SourceSettings() {
-  const { data, busy } = useReview();
+  const { data, configured, busy } = useReview();
   const [year, setYear] = useState(new Date().getFullYear());
-  const { mayLeave } = useDrafts();
+  const { hasDraft, mayLeave } = useDrafts();
   return (
     <section className="panel">
       <small>Agent mode</small>
@@ -89,19 +92,21 @@ export function SourceSettings() {
         automatically. Switching a source off stops future use across all years.
         Earlier assessments stay on record.
       </p>
-      <label>
-        Evidence year
-        <input
-          type="number"
-          value={year || ""}
-          min={1}
-          max={9999}
-          disabled={busy}
-          onChange={(e) => {
-            if (mayLeave("evidence:")) setYear(Number(e.target.value));
-          }}
-        />
-      </label>
+      {(configured || data.evidence.length > 0 || hasDraft("evidence:")) && (
+        <label>
+          Evidence year
+          <input
+            type="number"
+            value={year || ""}
+            min={1}
+            max={9999}
+            disabled={busy}
+            onChange={(e) => {
+              if (mayLeave("evidence:")) setYear(Number(e.target.value));
+            }}
+          />
+        </label>
+      )}
       {data.sources.map(({ source, enabled }) => (
         <EvidenceForm
           key={source}
@@ -123,7 +128,7 @@ function EvidenceForm({
   source: keyof typeof sources;
   enabled: boolean;
 }) {
-  const { data, busy, change } = useReview();
+  const { data, configured, busy, change } = useReview();
   const { mayLeave } = useDrafts();
   const current = data.evidence.find(
     (x) => x.source === source && x.year === year,
@@ -151,7 +156,7 @@ function EvidenceForm({
           {enabled ? "Enabled" : "Off"}
         </button>
       </div>
-      {(enabled || form.dirty) && (
+      {((enabled && (configured || current)) || form.dirty) && (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -194,9 +199,10 @@ function EvidenceForm({
             />
           </label>
           <p className="muted">
-            Only enabled excerpts from this year reach the built-in assessor
-            when you ask. Leave out private identifiers and your
-            self-assessment. Clear and save to withdraw this excerpt.
+            {configured &&
+              "Only enabled excerpts from this year reach the built-in assessor when you ask. "}
+            Leave out private identifiers and your self-assessment. Clear and
+            save to withdraw this excerpt.
           </p>
           <div className="row">
             <button

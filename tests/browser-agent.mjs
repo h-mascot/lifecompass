@@ -121,6 +121,8 @@ try {
     try {
       await page.goto(base + "/dashboard", { waitUntil: "networkidle" });
       await click("Settings");
+      assert.equal(await page.locator('input[name="scope"]').count(), 18);
+      assert.equal(await field("Evidence year").inputValue(), "2026");
       await click("Enable Company performance");
       await field("Evidence for Company performance in 2026").fill(
         "Practice logs show three full months of weekly sessions.",
