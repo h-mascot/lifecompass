@@ -62,6 +62,7 @@ export const journalTools = [
       const compass = archive.trim().startsWith("{")
         ? JSON.parse(archive).compass
         : undefined;
+      await db.query("set local lifecompass.importing = 'on'");
       if (compass !== undefined) {
         if (
           ![

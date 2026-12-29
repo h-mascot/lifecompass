@@ -232,13 +232,16 @@ function visible(state: State): State {
   return {
     ...state,
     optIn: state.configured && state.optIn,
-    plan: {
-      ...plan,
-      proposals: plan.proposals.map(commitment),
-      decisions: plan.decisions
-        .filter((d) => d.recorded || d.status !== "dismissed")
-        .map(action),
-    },
+    plan: visiblePlan(plan),
+  };
+}
+function visiblePlan(plan: Plan): Plan {
+  return {
+    ...plan,
+    proposals: plan.proposals.map(commitment),
+    decisions: plan.decisions
+      .filter((d) => d.recorded || d.status !== "dismissed")
+      .map(action),
   };
 }
 export function visibleHistory(row: {
@@ -246,6 +249,16 @@ export function visibleHistory(row: {
   previous_value: unknown;
   item_key: unknown;
 }) {
+  if (row.kind === "compass_plans") {
+    const prior = row.previous_value as { plan: Plan };
+    return {
+      ...row,
+      previous_value: {
+        ...prior,
+        plan: visiblePlan({ ...emptyPlan(), ...prior.plan }),
+      },
+    };
+  }
   if (row.kind === "proposals")
     return {
       ...row,
@@ -417,6 +430,7 @@ export async function changePlan(
   proposal?: Proposal,
 ) {
   const state = await loadPlan(db, uid, true);
+  if (proposal) requireCoach(state);
   if (!("expected" in b)) checkRevision(state, b.revision);
   else
     requireValid(
@@ -425,7 +439,6 @@ export async function changePlan(
     );
   const p = state.plan;
   if (proposal) {
-    requireCoach(state);
     p.proposals.push({ ...proposal, model: true });
   } else
     switch (b.kind) {

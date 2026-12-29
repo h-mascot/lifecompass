@@ -591,11 +591,24 @@ test("only the owner can recover plan and context replacements, including import
     reflections: [{ id: "historical", year: 2020, mode: "quick" }],
     compass: { version: 2, plan },
   });
+  const original = await ownerRequest(owner, "plan");
   await m.ok("import_journal", { archive });
+  const merged = await ownerRequest(owner, "plan");
   await m.ok("import_journal", { archive });
   await m.ok("save_rating_context", { ...key, context: "New context" });
   const after = (await ownerRequest(owner, "export")).value_history;
-  const changes = after.slice(before.value_history.length);
+  const added = after.slice(before.value_history.length);
+  const snapshots = added.filter((h) => h.kind === "compass_plans");
+  assert.equal(snapshots.length, 2);
+  for (const [i, state] of [original, merged].entries()) {
+    const h = snapshots[i];
+    assert.equal(h.token_id, writer.id);
+    assert.ok(Date.parse(h.replaced_at));
+    assert.deepEqual(h.previous_value.plan, state.plan);
+    assert.equal(h.previous_value.revision, state.revision);
+    assert.equal(h.previous_value.model_opt_in, state.optIn);
+  }
+  const changes = added.filter((h) => h.kind !== "compass_plans");
   const keys = {
     aims: "id",
     goals: "id",

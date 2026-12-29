@@ -80,7 +80,7 @@ The examples below are `tools/call` params. Replace sample IDs with IDs returned
 
 ## Planning and review tools
 
-Apply all migrations, including 010 (access), 011 (extended grants and reviews), 012 (answer history), 013 (plan and context history) 014 (reflection versions) and 015 (populated versions first). Existing grants retain their original permissions. The server advertises 32 tools. Each call checks all listed scopes. The Settings screen and operator CLI accept the same names.
+Apply all migrations, including 010 (access), 011 (extended grants and reviews), 012 (answer history), 013 (plan and context history), 014 (reflection versions), 015 (populated versions first) and 016 (full rows replaced by agent imports). Existing grants retain their original permissions. The server advertises 32 tools. Each call checks all listed scopes. The Settings screen and operator CLI accept the same names.
 
 | Operation | Scopes | Result or behavior |
 |---|---|---|

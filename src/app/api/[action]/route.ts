@@ -308,6 +308,18 @@ async function handle(
     return json(await api.write("delete", JSON.parse(raw)));
   throw new Failure(404, "Unknown endpoint");
 }
+// Inference runs outside a transaction. Revalidate the initiating session
+// and serialize the final write or response with logout.
+async function requireSession(db: PoolClient, uid: string, hash: string) {
+  const current = await db.query(
+    `select 1 from sessions where user_id=$1 and token_hash=$2
+      and expires_at>clock_timestamp()
+      and last_seen_at>clock_timestamp()-interval '7 days' for share`,
+    [uid, hash],
+  );
+  if (!current.rowCount) throw new Failure(401, "Sign in to continue");
+}
+
 async function route(
   req: NextRequest,
   { params }: { params: { action: string } },
@@ -338,6 +350,7 @@ async function route(
       );
       const save = await infer();
       return await transaction(async (db) => {
+        await requireSession(db, uid, hash);
         const assessment = await save(db);
         await audit(db, uid, action);
         return json(assessment);
@@ -365,28 +378,25 @@ async function route(
           { optIn: state.optIn },
         ),
       );
-      if (proposal) {
-        const checked = {
-          ...analysis.result.alignment[0],
-          date: today,
-          text: proposal.text,
-        };
-        const updated = await transaction(async (db) => {
-          await audit(db, uid, action);
-          return changePlan(
-            db,
-            uid,
-            append
-              ? { kind: "proposal", expected: null }
-              : { kind: "proposal", revision: body.revision },
-            checked,
-          );
-        });
+      return await transaction(async (db) => {
+        await requireSession(db, uid, hash);
+        if (!proposal) {
+          const current = await readPlan(db, uid, true);
+          requireCoach(current);
+          return json({ analysis, state: current });
+        }
+        // changePlan rechecks consent under the plan lock before appending.
+        const updated = await changePlan(
+          db,
+          uid,
+          append
+            ? { kind: "proposal", expected: null }
+            : { kind: "proposal", revision: body.revision },
+          { ...analysis.result.alignment[0], date: today, text: proposal.text },
+        );
+        await audit(db, uid, action);
         return json({ analysis, state: updated });
-      }
-      const current = await transaction((db) => readPlan(db, uid), true);
-      requireCoach(current);
-      return json({ analysis, state: current });
+      });
     }
     if (req.method === "POST" && action === "import") {
       let dump;

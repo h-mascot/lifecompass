@@ -1,14 +1,15 @@
 import { before, test } from "node:test";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
 import { Client } from "pg";
 import { issue, client, signup, session, post } from "./mcp-client.mjs";
 
+const password = randomUUID();
 let u;
 before(async () => {
-  u = await signup("model4@example.test");
+  u = await signup("model4@example.test", password);
 });
 
 test("storage protects immutable submissions and audits owner writes without excerpts", async (t) => {
@@ -241,4 +242,165 @@ test("coach calls keep quota across failures and recheck evidence, revisions and
       .map((a) => a.revision),
     [2, 1],
   );
+
+  const today = "2026-12-29";
+  const proposal = {
+    today,
+    proposal: "Walk tomorrow",
+    append: true,
+    useModel: true,
+  };
+  const reply = JSON.stringify({
+    drift: [],
+    alignment: [],
+    recommendations: [],
+  });
+  const reviseAgain = {
+    ...target,
+    revises: assessments.find((a) => a.agent_name === target.agent_name).id,
+  };
+  for (const [action, body, content] of [
+    ["run-assessment", reviseAgain, JSON.stringify(answer)],
+    ["coach", proposal, reply],
+    ["coach", { today }, reply],
+  ]) {
+    const { revision } = await owner("plan");
+    const input = { ...body, ...(action === "coach" && { revision }) };
+    const login = await session(null, "login", { email: u.email, password });
+    assert.equal(login.status, 200);
+    const browser = { cookie: login.headers.get("set-cookie").split(";")[0] };
+    const denied = await during(
+      () => session(browser, action, input),
+      async () =>
+        assert.equal((await session(browser, "logout", {})).status, 200),
+      content,
+    );
+    assert.equal(denied.status, 401);
+    assert.deepEqual(await denied.json(), { error: "Sign in to continue" });
+    assert.equal((await owner("plan")).revision, revision);
+
+    const consent = (revision, value) =>
+      owner("plan", { kind: "consent", revision, value });
+    const off = await during(
+      () => owner(action, input, 403),
+      () => consent(revision, false),
+      content,
+    );
+    assert.deepEqual(off, {
+      error: "Model coaching is off. Enable it in Coach first.",
+    });
+    await consent(revision + 1, true);
+    assert.deepEqual((await owner("review-data")).assessments, assessments);
+    assert.deepEqual((await owner("plan")).plan.proposals, []);
+  }
+});
+
+test("agent imports preserve complete journal rows and roll back on a late history failure", async (t) => {
+  const db = new Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  t.after(() => db.end());
+  assert.match(
+    (await db.query("show data_directory")).rows[0].data_directory,
+    /\/lifecompass-pg14\/data$/,
+  );
+  const grant = await issue(u, [
+    "journal:import",
+    "reviews:read",
+    "reviews:write",
+  ]);
+  const agent = client(grant);
+  const read = async () => (await session(u, "export")).json();
+  const history = async () =>
+    (await read()).value_history.filter((h) => h.token_id === grant.id);
+  const restore = (dump) =>
+    agent.ok("import_journal", { archive: JSON.stringify(dump) });
+  const dump = (legacy) => ({
+    profiles: [{ full_name: legacy, legacy }],
+    reflections: [
+      { id: "past", year: 2020, mode: "quick", progress: 99, legacy },
+    ],
+    responses: [
+      {
+        reflection_id: "past",
+        question_id: "accomplishments",
+        value: ["Walked"],
+        legacy,
+      },
+    ],
+    achievements: [{ type: "walk", legacy }],
+  });
+  const prior = dump("BeforeImport");
+  assert.equal((await session(u, "import", prior)).status, 200);
+  const snapshot = async () => {
+    const result = {};
+    for (const table of Object.keys(prior)) {
+      const { rows } = await db.query(
+        `select to_jsonb(t) as item from ${table} t join users u on u.id=t.user_id where u.email=$1`,
+        [u.email],
+      );
+      assert.equal(rows.length, 1);
+      result[table] = rows[0].item;
+    }
+    return result;
+  };
+  const before = await snapshot();
+  const replacement = dump("AfterImport");
+  await db.query(
+    "alter table agent_value_history add constraint fail_import_history check (kind <> 'achievements') not valid",
+  );
+  try {
+    const result = await post(
+      grant.token,
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "import_journal",
+          arguments: { archive: JSON.stringify(replacement) },
+        },
+      }),
+    );
+    assert.equal(result.status, 503);
+    assert.deepEqual(await snapshot(), before);
+    assert.deepEqual(await history(), []);
+  } finally {
+    await db.query(
+      "alter table agent_value_history drop constraint fail_import_history",
+    );
+  }
+  await restore(replacement);
+  await restore(replacement);
+  const rows = await history();
+  assert.equal(rows.length, 4);
+  assert.deepEqual(
+    Object.fromEntries(rows.map((h) => [h.kind, h.previous_value])),
+    before,
+  );
+  for (const h of rows) assert.ok(Date.parse(h.replaced_at));
+  const merged = await snapshot();
+  for (const item of Object.values(merged))
+    assert.equal(item.extra.legacy, "AfterImport");
+
+  await restore({
+    responses: [{ ...replacement.responses[0], value: ["Ran"] }],
+  });
+  const derived = (await history()).slice(4);
+  assert.deepEqual(
+    derived.map((h) => h.previous_value),
+    [merged.responses, merged.reflections],
+  );
+  assert.notEqual((await snapshot()).reflections.progress, 99);
+  assert.match(
+    await (await session(u, "export?format=md")).text(),
+    /BeforeImport/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(await agent.ok("export_journal")),
+    /BeforeImport|value_history/,
+  );
+  const recorded = await history();
+  assert.equal((await session(u, "import", prior)).status, 200);
+  assert.deepEqual(await history(), recorded);
+  assert.deepEqual(await snapshot(), before);
 });
