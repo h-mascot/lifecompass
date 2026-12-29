@@ -1,3 +1,4 @@
+import { verifyOffScreen } from "./coach-off.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -73,11 +74,25 @@ try {
           await button("Sign in").waitFor();
         }
       }
+      await verifyOffScreen(page);
       await create(2025);
       await field("Dreams & Wishes").fill("Run a marathon");
       await field("Word of the Year").fill("Momentum");
       await field("Three Words").fill("Calm\nStrong\nReady");
-      await click("Upgrade to ok");
+      for (const accept of [false, true]) {
+        const prompt = page.waitForEvent("dialog");
+        const upgrade = click("Upgrade to ok");
+        const question = await prompt;
+        assert.match(question.message(), /upgraded reflection/);
+        if (accept) await question.accept();
+        else await question.dismiss();
+        await upgrade;
+        if (!accept)
+          assert.equal(
+            await field("Word of the Year").inputValue(),
+            "Momentum",
+          );
+      }
       await button("Upgrade to deep").waitFor();
       assert.equal(await field("Word of the Year").inputValue(), "Momentum");
       await click("Upgrade to deep");
@@ -126,7 +141,20 @@ try {
         "Ran a marathon",
       );
       await field("Gratitude").fill("Saved on navigation");
-      await click("Print");
+      for (const accept of [false, true]) {
+        const pending = page.waitForEvent("dialog");
+        const leave = click("Print");
+        const dialog = await pending;
+        assert.match(dialog.message(), /Save your changes/);
+        if (accept) await dialog.accept();
+        else await dialog.dismiss();
+        await leave;
+        if (!accept)
+          assert.equal(
+            await field("Gratitude").inputValue(),
+            "Saved on navigation",
+          );
+      }
       await page.getByText("Saved on navigation", { exact: true }).waitFor();
       await check("print");
       assert.ok((await page.pdf()).length > 1000);

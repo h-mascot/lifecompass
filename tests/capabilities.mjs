@@ -1,0 +1,27 @@
+// Independent acceptance inventory. Discovery and exercised calls must both match.
+export const capabilities = {
+  "Plan and history": "get_plan",
+  Purpose: "set_purpose",
+  "Long-term aims": "save_aim",
+  "Year and quarter goals": "save_goal",
+  "Daily review": "save_daily_review",
+  "Quarter and year": "save_period_review",
+  "Daily rollup": "get_period_review",
+  "Commitment alignment": "check_alignment",
+  Drift: "check_drift",
+  Advice: "get_recommendations",
+  "Decisions and completion": "save_recommendation",
+  "Read rating context": "get_rating_context",
+  "Edit rating context": "save_rating_context",
+  "Context and list import": "import_rating_context",
+  "Blind prompts and sources": "assessment_brief",
+  "Blind assessment and performance": "submit_assessment",
+  "Built-in assessment": "run_assessment",
+  "Side by side and revisions": "get_assessments",
+  "Agent overview": "list_agent_reviews",
+  Insights: "get_insights",
+  Finish: "finish_review",
+  Upgrade: "upgrade_review",
+  Import: "import_journal",
+};
+export const additional = Object.values(capabilities);

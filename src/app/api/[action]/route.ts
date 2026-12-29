@@ -1,4 +1,24 @@
+import {
+  reviewData,
+  savePerformance,
+  prepareBuiltIn,
+  changeSource,
+  supplyEvidence,
+} from "@/lib/agent/assessments";
+import { putContext } from "@/lib/agent/context";
 import { NextRequest, NextResponse } from "next/server";
+import {
+  readPlan,
+  visibleHistory,
+  requireCoach,
+  changePlan,
+  restorePlan,
+  date,
+  proposed,
+} from "@/lib/planning";
+import { coachInput, requireResult } from "@/lib/agent/plan-tools";
+import { type Analysis } from "@/lib/plan";
+import { evaluate } from "@/lib/coach/model.mjs";
 import { isIP } from "node:net";
 import {
   allow,
@@ -123,7 +143,7 @@ async function login(
     password.length < 8 ||
     password.length > 1024
   )
-    throw new Failure(400, "Use 8–1024 characters");
+    throw new Failure(400, "Use 8 to 1024 characters");
   if (action === "signup") {
     const hash = await hashPassword(password);
     return transaction(async (db) => {
@@ -177,6 +197,12 @@ async function session(db: PoolClient, uid: string, old: string) {
   response.cookies.set(cookie, token, { ...cookieOptions, maxAge: 2592000 });
   return response;
 }
+async function audit(db: PoolClient, uid: string, action: string) {
+  await db.query("insert into owner_activity(user_id,action) values($1,$2)", [
+    uid,
+    action,
+  ]);
+}
 async function handle(
   db: PoolClient,
   req: NextRequest,
@@ -187,6 +213,10 @@ async function handle(
 ) {
   const api = journal(db, uid);
   if (req.method === "GET") {
+    if (action === "review-data") return json(await reviewData(db, uid));
+    if (action === "coaching-records")
+      return json(await coachingRecords(db, uid));
+    if (action === "plan") return json(await readPlan(db, uid));
     if (action === "agent-tokens") return json(await settings(db, uid));
     if (action === "search")
       return json(await api.search(req.nextUrl.searchParams));
@@ -194,6 +224,8 @@ async function handle(
       const data = await api.read();
       if (action === "journal") return json(data);
       data.coaching_records = await coachingRecords(db, uid);
+      data.agent_review = await reviewData(db, uid);
+      const { plan } = await readPlan(db, uid);
       data.answer_history = (
         await db.query(
           `select reflection_id, question_id, previous_value, token_id, replaced_at
@@ -201,11 +233,18 @@ async function handle(
           [uid],
         )
       ).rows;
+      data.value_history = (
+        await db.query(
+          `select kind, item_key, previous_value, token_id, replaced_at
+           from agent_value_history where user_id=$1 order by id`,
+          [uid],
+        )
+      ).rows.map(visibleHistory);
       const md = req.nextUrl.searchParams.get("format") === "md";
       return new NextResponse(
         md
-          ? markdown(data as unknown as Journal)
-          : JSON.stringify(data, null, 2),
+          ? markdown(data as unknown as Journal, plan)
+          : JSON.stringify({ ...data, compass: { version: 2, plan } }, null, 2),
         {
           headers: {
             "Cache-Control": "private, no-store",
@@ -221,6 +260,16 @@ async function handle(
       );
     }
   } else if (req.method === "POST") {
+    if (action === "rating-context")
+      return json({ status: await putContext(db, uid, JSON.parse(raw)) });
+    if (action === "review-sources")
+      return json(await changeSource(db, uid, JSON.parse(raw)));
+    if (action === "review-evidence")
+      return json(await supplyEvidence(db, uid, JSON.parse(raw)));
+    if (action === "agent-review")
+      return json(await savePerformance(db, uid, JSON.parse(raw)));
+    if (action === "plan")
+      return json(await changePlan(db, uid, JSON.parse(raw)));
     if (action === "agent-tokens" || action === "revoke-agent-token")
       return json(await changeToken(db, uid, action, JSON.parse(raw)));
     if (action === "logout") {
@@ -232,12 +281,45 @@ async function handle(
       response.cookies.set(cookie, "", { ...cookieOptions, maxAge: 0 });
       return response;
     }
-    if (["save", "upgrade", "reflections"].includes(action))
-      return json(await api.write(action, JSON.parse(raw)));
+    if (["save", "upgrade", "reflections"].includes(action)) {
+      const body = JSON.parse(raw);
+      if (action === "reflections") body.resume = true;
+      const result = await api.write(action, body);
+      if (result.reused) return json(result);
+      if (body.contexts !== undefined) {
+        if (
+          !["save", "upgrade"].includes(action) ||
+          !Array.isArray(body.contexts)
+        )
+          throw new Failure(400, "Invalid context");
+        const entry = (
+          await db.query(
+            "select year from reflections where user_id=$1 and id=$2 for update",
+            [uid, body.id],
+          )
+        ).rows[0];
+        if (!entry) throw new Failure(404, "Review unavailable");
+        for (const item of body.contexts)
+          await putContext(db, uid, { ...item, year: entry.year });
+      }
+      return json(result);
+    }
   } else if (req.method === "DELETE" && action === "reflections")
     return json(await api.write("delete", JSON.parse(raw)));
   throw new Failure(404, "Unknown endpoint");
 }
+// Inference runs outside a transaction. Revalidate the initiating session
+// and serialize the final write or response with logout.
+async function requireSession(db: PoolClient, uid: string, hash: string) {
+  const current = await db.query(
+    `select 1 from sessions where user_id=$1 and token_hash=$2
+      and expires_at>clock_timestamp()
+      and last_seen_at>clock_timestamp()-interval '7 days' for share`,
+    [uid, hash],
+  );
+  if (!current.rowCount) throw new Failure(401, "Sign in to continue");
+}
+
 async function route(
   req: NextRequest,
   { params }: { params: { action: string } },
@@ -262,6 +344,60 @@ async function route(
     ).rows[0]?.user_id;
     if (!uid) throw new Failure(401, "Sign in to continue");
     const raw = await readBody(req, action);
+    if (req.method === "POST" && action === "run-assessment") {
+      const infer = await transaction((db) =>
+        prepareBuiltIn(db, uid, JSON.parse(raw)),
+      );
+      const save = await infer();
+      return await transaction(async (db) => {
+        await requireSession(db, uid, hash);
+        const assessment = await save(db);
+        await audit(db, uid, action);
+        return json(assessment);
+      });
+    }
+    if (req.method === "POST" && action === "coach") {
+      const body = JSON.parse(raw);
+      const today = date(body.today);
+      const proposal =
+        body.proposal === undefined ? null : proposed(body.proposal);
+      await limit("coach:" + uid, 40);
+      // Browser checks append a new record. Read the latest plan for the
+      // analysis and append to the latest locked plan after inference.
+      const append = body.append === true;
+      const { state, history } = await transaction(
+        (db) => coachInput(db, uid, append ? null : body.revision, today),
+        true,
+      );
+      // Never hold a database client while the optional inference request runs.
+      if (append && body.useModel !== true)
+        throw new Failure(403, "Model coaching is off for this request.");
+      const analysis: Analysis = requireResult(
+        await evaluate(
+          { ...history, proposals: proposal ? [proposal] : [] },
+          { optIn: state.optIn },
+        ),
+      );
+      return await transaction(async (db) => {
+        await requireSession(db, uid, hash);
+        if (!proposal) {
+          const current = await readPlan(db, uid, true);
+          requireCoach(current);
+          return json({ analysis, state: current });
+        }
+        // changePlan rechecks consent under the plan lock before appending.
+        const updated = await changePlan(
+          db,
+          uid,
+          append
+            ? { kind: "proposal", expected: null }
+            : { kind: "proposal", revision: body.revision },
+          { ...analysis.result.alignment[0], date: today, text: proposal.text },
+        );
+        await audit(db, uid, action);
+        return json({ analysis, state: updated });
+      });
+    }
     if (req.method === "POST" && action === "import") {
       let dump;
       try {
@@ -269,12 +405,27 @@ async function route(
       } catch {
         throw new Failure(400, "Invalid archive. Import one owner at a time.");
       }
-      return json(await transaction((db) => journal(db, uid).restore(dump)));
+      const compass = raw.trimStart().startsWith("{")
+        ? JSON.parse(raw).compass
+        : undefined;
+      return json(
+        await transaction(async (db) => {
+          await audit(db, uid, action);
+          const summary = await journal(db, uid).restore(dump);
+          if (compass !== undefined) {
+            if (compass?.version !== 2)
+              throw new Failure(400, "Unsupported plan version");
+            await restorePlan(db, uid, compass.plan);
+          }
+          return summary;
+        }),
+      );
     }
-    return await transaction(
-      (db) => handle(db, req, action, uid, hash, raw),
-      req.method === "GET",
-    );
+    return await transaction(async (db) => {
+      const result = await handle(db, req, action, uid, hash, raw);
+      if (req.method !== "GET") await audit(db, uid, action);
+      return result;
+    }, req.method === "GET");
   } catch (e) {
     if (e instanceof Failure) return json({ error: e.message }, e.status);
     const code = (e as { code?: string }).code;

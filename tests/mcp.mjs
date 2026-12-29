@@ -1,3 +1,4 @@
+import { additional } from "./capabilities.mjs";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -59,13 +60,19 @@ const read = async (user, path = "export") =>
 
 async function exercise(mcp) {
   const { tools } = await mcp.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), [...names].sort());
+  assert.deepEqual(
+    tools.map((t) => t.name).sort(),
+    [...names, ...additional].sort(),
+  );
   const guide = await readFile(
     new URL("../docs/agent-access.md", import.meta.url),
     "utf8",
   );
   const documented = JSON.parse(guide.match(/```json\n([\s\S]+?)\n```/)[1]);
-  assert.deepEqual(Object.keys(documented).sort(), [...names].sort());
+  assert.deepEqual(
+    Object.keys(documented).sort(),
+    [...names, ...additional].sort(),
+  );
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, "object");
     assert.equal(tool.inputSchema.additionalProperties, false);
@@ -264,7 +271,7 @@ test("question types, mode and atomic overwrite checks include concurrent saves"
     { word_of_year: "two words" },
     { three_words: "one" },
     { three_words: [1] },
-    { three_words: ["a", "b", "c", "d"] },
+    { three_words: Array(51).fill("a") },
     { calendar: { January: false } },
     { calendar: { Jan: "x" } },
     { life_areas_past: {} },

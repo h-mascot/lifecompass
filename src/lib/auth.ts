@@ -87,6 +87,7 @@ export async function transaction<T>(
 }
 
 export async function allow(bucket: string, max: number, seconds = 600) {
+  // A later transaction rollback must never refund a rate-limit hit.
   const result = await pool().query(
     `insert into auth_limits as a values($1,1,now()+make_interval(secs=>$2))
  on conflict(bucket) do update set

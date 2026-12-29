@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ModelCall } from "./tool";
 import { Failure } from "../database";
 import { definitions, tools, type Context } from "./tools";
 
@@ -68,6 +69,17 @@ export function parse(raw: string) {
   return parsed.data;
 }
 
+export function toolResult(id: Trace["id"], output: object) {
+  return json({
+    jsonrpc: "2.0",
+    id,
+    result: {
+      content: [{ type: "text", text: JSON.stringify(output) }],
+      structuredContent: output,
+    },
+  });
+}
+
 export async function dispatch(
   { id, method, params = {} }: z.infer<typeof request>,
   context: Context,
@@ -110,10 +122,7 @@ export async function dispatch(
         context,
         params.arguments === undefined ? {} : params.arguments,
       );
-      return result({
-        content: [{ type: "text", text: JSON.stringify(output) }],
-        structuredContent: output,
-      });
+      return output instanceof ModelCall ? output : toolResult(id, output);
     }
     default:
       throw new RpcError(-32601, "Method not found");

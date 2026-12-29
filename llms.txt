@@ -1,0 +1,26 @@
+# Life Compass
+
+A private journal, planning workspace and advisory coach. The owner selects the origin and authorizes each agent separately in Settings. Keep tokens in the client secret store.
+
+## Connect
+
+Use stateless MCP Streamable HTTP at POST /api/mcp on the configured HTTPS origin. Send Authorization: Bearer <token>, Content-Type: application/json and Accept: application/json, text/event-stream. Initialize with protocol 2025-11-25, send notifications/initialized, then tools/list. Call tools with tools/call. Check isError and use structuredContent. Discovery describes all tools and the scopes each requires. Keep calls under 16 KiB and within 60 requests per token per minute.
+
+## Workflows
+
+- Read prompts and journal history, save or upgrade reviews, search, import and export, add coaching records and read insights.
+- Use get_plan before edits. Pass the returned revision with each mutation. Log days, review a quarter or year, check alignment and drift, and record decisions on cited suggestions.
+- Use a dedicated assessment:submit credential for assessment_brief and submit_assessment. Gather only enabled sources. Never send customer information or route private material to GLM or MiniMax. Missing evidence requires a null answer. Human comparison and granting access happen separately.
+- The person manages source permission, evidence supplied to the built-in assessor, credentials and model consent. No agent may grant itself access, delete data or initiate spending.
+
+## Scheduling
+
+Use Stardate or another owner-operated scheduler. The only required periodic operation is backup. Run scripts/backup-to-glacier.sh once nightly from the repository, for example at 02:15 UTC (15 2 * * *). Inject DATABASE_URL, BACKUP_KEY, GLACIER_BACKUP_BUCKET and a scoped AWS role from the scheduler. Alert the owner on nonzero exit or missing archive. Run scripts/backup-to-glacier.sh --dry-run before enabling uploads. See skills/operations/SKILL.md for restore checks.
+
+Coaching, drift checks, assessments and reviews run on demand. No background agent or model provider is required. For an optional daily advisory check, schedule get_plan followed by check_drift with today's local ISO date and revision. Do not automatically accept actions. Session expiry is enforced on requests.
+
+## References
+
+- docs/agent-access.md covers grants, exact schemas and example messages.
+- skills/agent-review/SKILL.md covers blind reviews and agent performance.
+- skills/verify/SKILL.md covers synthetic API-only verification.

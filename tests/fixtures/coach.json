@@ -1,0 +1,81 @@
+{
+  "id": "river",
+  "today": "2027-01-07",
+  "purpose": "Make local history accessible.",
+  "aims": [
+    {
+      "id": "a",
+      "title": "Publish the river archive",
+      "area": "community",
+      "horizon": "2031-12-31",
+      "why": "Preserve memories"
+    }
+  ],
+  "goals": [
+    {
+      "id": "y",
+      "aimId": "a",
+      "parentId": null,
+      "level": "year",
+      "period": "2027",
+      "title": "Record twelve oral histories",
+      "measure": "Twelve recordings",
+      "targetPerWeek": null
+    },
+    {
+      "id": "q",
+      "aimId": "a",
+      "parentId": "y",
+      "level": "quarter",
+      "period": "2027-Q1",
+      "title": "Interview the boat builders",
+      "measure": "Three recordings",
+      "targetPerWeek": 3
+    }
+  ],
+  "v1Answers": [
+    {
+      "id": "r",
+      "question": "Commitment",
+      "year": 2026,
+      "answer": "I will set aside Saturday for the archive."
+    }
+  ],
+  "days": [
+    {
+      "id": "d1",
+      "date": "2027-01-01",
+      "goalIds": [],
+      "did": "Processed invoices"
+    },
+    {
+      "id": "d2",
+      "date": "2027-01-02",
+      "goalIds": [],
+      "did": "Visited relatives"
+    },
+    {
+      "id": "d3",
+      "date": "2027-01-03",
+      "goalIds": [],
+      "did": "Visited relatives"
+    },
+    {
+      "id": "d4",
+      "date": "2027-01-04",
+      "goalIds": [],
+      "did": "Cleaned the garage"
+    },
+    { "id": "d5", "date": "2027-01-05", "goalIds": [], "did": "Trained staff" },
+    { "id": "d6", "date": "2027-01-06", "goalIds": [], "did": "Trained staff" },
+    {
+      "id": "d7",
+      "date": "2027-01-07",
+      "goalIds": [],
+      "did": "Processed invoices"
+    }
+  ],
+  "proposals": [
+    { "id": "p", "text": "Interview the boat builders tomorrow morning" }
+  ]
+}
