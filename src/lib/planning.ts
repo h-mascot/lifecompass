@@ -1,7 +1,13 @@
 import type { PoolClient } from "pg";
 import { coachingRecords } from "./agent/coaching";
 import { randomUUID } from "node:crypto";
-import { Failure, journal } from "./database";
+import {
+  Failure,
+  journal,
+  isMap,
+  mergeFields,
+  draftConflict,
+} from "./database";
 import type { Journal } from "./journal";
 import {
   journalAnswers,
@@ -17,22 +23,26 @@ import { endpoint } from "./coach/model.mjs";
 function requireValid(ok: unknown, msg = "Check the plan fields"): asserts ok {
   if (!ok) throw new Failure(400, msg);
 }
-export function date(value: string) {
+export function date(value: string, field = "date") {
   requireValid(
     typeof value === "string" &&
       /^\d{4}-\d\d-\d\d$/.test(value) &&
       Number.isFinite(Date.parse(value)) &&
       new Date(value).toISOString().slice(0, 10) === value,
-    "Choose a valid date",
+    "Choose a valid " + field,
   );
   return value;
 }
-function str(s: string, max = 500, required = true) {
+function str(s: string, field: string, max = 500, required = true) {
   requireValid(
     typeof s === "string" &&
       s.length <= max &&
       (!required || s.trim()) &&
       !s.includes("\0"),
+    field +
+      (required && !s?.trim?.()
+        ? " is required"
+        : " must be valid text up to " + max + " characters"),
   );
   return s.trim();
 }
@@ -51,7 +61,7 @@ function period(s: string, kind?: string) {
 }
 function evidence(ids: string[]) {
   requireValid(Array.isArray(ids) && ids.length && ids.length <= 50);
-  return ids.map((e) => str(e, 1024));
+  return ids.map((e) => str(e, "Evidence", 1024));
 }
 function unique<T>(rows: T[], key: (x: T) => string) {
   requireValid(
@@ -70,13 +80,16 @@ function clean(p: Plan): Plan {
       ),
   );
   const aims = p.aims.map((a) => {
-    requireValid(areas.some((area) => area === a.area));
+    requireValid(
+      areas.some((area) => area === a.area),
+      "Choose a life area",
+    );
     return {
       id: id(a.id),
-      title: str(a.title, 200),
-      why: str(a.why, 500, false),
+      title: str(a.title, "Aim", 200),
+      why: str(a.why, "Why does this matter?", 500, false),
       area: a.area,
-      horizon: date(a.horizon),
+      horizon: date(a.horizon, "horizon"),
     };
   });
   const goals = p.goals.map((g) => {
@@ -92,10 +105,10 @@ function clean(p: Plan): Plan {
     );
     return {
       id: id(g.id),
-      title: str(g.title, 200),
+      title: str(g.title, "Goal title", 200),
       level: g.level,
       period: period(g.period, g.level),
-      measure: str(g.measure, 500, false),
+      measure: str(g.measure, "Progress measure", 500, false),
       aimId: g.aimId,
       parentId: g.parentId === null ? null : id(g.parentId),
       targetPerWeek: n,
@@ -132,8 +145,8 @@ function clean(p: Plan): Plan {
       return {
         id: id(d.id),
         date: date(d.date),
-        did: str(d.did, 1000),
-        note: str(d.note, 500, false),
+        did: str(d.did, "What did you do?", 1000),
+        note: str(d.note, "What got in the way?", 500, false),
         goalIds: [...new Set(d.goalIds)],
         energy,
       };
@@ -143,8 +156,8 @@ function clean(p: Plan): Plan {
   const reviews = unique(
     p.reviews.map((r) => ({
       period: period(r.period),
-      reflection: str(r.reflection, 2400),
-      next: str(r.next, 1000),
+      reflection: str(r.reflection, "Review reflection", 2400),
+      next: str(r.next, "Next commitment", 1000),
     })),
     (r) => r.period,
   );
@@ -153,8 +166,8 @@ function clean(p: Plan): Plan {
     return {
       date: date(d.date),
       status: d.status,
-      text: str(d.text, 700),
-      nextStep: str(d.nextStep, 700),
+      text: str(d.text, "Recommendation", 700),
+      nextStep: str(d.nextStep, "Next step", 700),
       evidence: evidence(d.evidence),
     };
   });
@@ -164,10 +177,10 @@ function clean(p: Plan): Plan {
     );
     return {
       date: date(a.date),
-      text: str(a.text),
+      text: str(a.text, "Commitment"),
       proposalId: id(a.proposalId),
       verdict: a.verdict,
-      reason: str(a.reason, 700),
+      reason: str(a.reason, "Alignment reason", 700),
       evidence: evidence(a.evidence),
     };
   });
@@ -181,7 +194,7 @@ function clean(p: Plan): Plan {
     (x) => x.id,
   );
   const plan = {
-    purpose: str(p.purpose, 1000, false),
+    purpose: str(p.purpose, "Purpose", 1000, false),
     aims,
     goals,
     days,
@@ -253,16 +266,46 @@ export function checkRevision(state: State, rev: unknown) {
       "Your plan has changed. Reload to see the latest version.",
     );
 }
-type Change = { revision: number } & (
-  | { kind: "proposal" }
-  | { kind: "purpose"; value: string }
-  | { kind: "consent"; value: boolean }
-  | { kind: "aim"; value: Plan["aims"][number] }
-  | { kind: "goal"; value: Plan["goals"][number] }
-  | { kind: "day"; value: Plan["days"][number] }
-  | { kind: "review"; value: Plan["reviews"][number] }
-  | { kind: "decision"; value: Plan["decisions"][number] }
-);
+// A browser form supplies the original record, never a plan revision.
+// The revision protocol remains for MCP and older clients without a baseline.
+type Change = ({ revision: number } | { expected: unknown }) &
+  (
+    | { kind: "proposal" }
+    | { kind: "purpose"; value: string }
+    | { kind: "consent"; value: boolean }
+    | { kind: "aim"; value: Plan["aims"][number] }
+    | { kind: "goal"; value: Plan["goals"][number] }
+    | { kind: "day"; value: Plan["days"][number] }
+    | { kind: "review"; value: Plan["reviews"][number] }
+    | { kind: "decision"; value: Plan["decisions"][number] }
+  );
+function mergeItem<T extends Record<string, unknown>>(
+  change: Change,
+  item: T,
+  saved: T | undefined,
+) {
+  if (!("expected" in change)) return item;
+  const base = change.expected;
+  if (!saved && base === null) return item;
+  requireValid(
+    saved && isMap(base) && isMap(item),
+    "Missing original plan fields",
+  );
+  // IDs identify the record. They are never a user-editable field.
+  const proposed = { ...item };
+  const original = { ...base };
+  delete proposed.id;
+  delete original.id;
+  for (const key of Object.keys(saved)) {
+    if (key !== "id")
+      requireValid(
+        Object.hasOwn(original, key) && Object.hasOwn(proposed, key),
+        "Missing plan field " + key,
+      );
+  }
+  return mergeFields(original, proposed, saved) as T;
+}
+
 export async function changePlan(
   db: PoolClient,
   uid: string,
@@ -270,12 +313,26 @@ export async function changePlan(
   proposal?: Proposal,
 ) {
   const state = await readPlan(db, uid, true);
-  checkRevision(state, b.revision);
+  if (!("expected" in b)) checkRevision(state, b.revision);
+  else
+    requireValid(
+      ["purpose", "aim", "goal", "day", "review", "proposal"].includes(b.kind),
+      "Invalid draft type",
+    );
   const p = state.plan;
   if (proposal) p.proposals.push(proposal);
   else
     switch (b.kind) {
       case "purpose":
+        if ("expected" in b) {
+          requireValid(
+            typeof b.expected === "string",
+            "Missing original purpose",
+          );
+          if (b.value === b.expected) break;
+          if (p.purpose !== b.expected && p.purpose !== b.value)
+            throw draftConflict();
+        }
         p.purpose = b.value;
         break;
       case "consent":
@@ -292,25 +349,53 @@ export async function changePlan(
         if (item.id && !items.some((x) => x.id === item.id))
           throw new Failure(404, "Plan item unavailable");
         const key = item.id || randomUUID();
-        if (b.kind === "aim") put(p.aims, { ...b.value, id: key }, (x) => x.id);
-        else put(p.goals, { ...b.value, id: key }, (x) => x.id);
+        if (b.kind === "aim") {
+          const aim = mergeItem(
+            b,
+            b.value,
+            p.aims.find((a) => a.id === key),
+          );
+          put(p.aims, { ...aim, id: key }, (x) => x.id);
+        } else {
+          const goal = mergeItem(
+            b,
+            b.value,
+            p.goals.find((g) => g.id === key),
+          );
+          put(p.goals, { ...goal, id: key }, (x) => x.id);
+        }
         break;
       }
       case "day": {
-        const d = b.value;
-        put(
-          p.days,
-          {
-            ...d,
-            id: p.days.find((x) => x.date === d.date)?.id || randomUUID(),
-          },
-          (x) => x.date,
+        const saved = p.days.find((x) => x.date === b.value.date);
+        const d = mergeItem(
+          b,
+          b.value,
+          saved
+            ? { ...saved, goalIds: [...saved.goalIds].sort() }
+            : {
+                date: b.value.date,
+                id: "",
+                did: "",
+                note: "",
+                goalIds: [],
+                energy: null,
+              },
         );
+        put(p.days, { ...d, id: saved?.id || randomUUID() }, (x) => x.date);
         break;
       }
-      case "review":
-        put(p.reviews, b.value, (x) => x.period);
+      case "review": {
+        const period = b.value.period;
+        const saved = p.reviews.find((r) => r.period === period);
+        const review = mergeItem(
+          b,
+          b.value,
+          saved ?? { period, reflection: "", next: "" },
+        );
+        put(p.reviews, review, (x) => x.period);
         break;
+      }
       case "decision": {
         const ids = evidence(b.value.evidence);
         const known = new Set([
@@ -342,5 +427,5 @@ export async function changePlan(
   return store(db, uid, state);
 }
 export function proposed(text: unknown) {
-  return { id: randomUUID(), text: str(text as string) };
+  return { id: randomUUID(), text: str(text as string, "Commitment") };
 }

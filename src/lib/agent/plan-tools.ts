@@ -51,11 +51,11 @@ const analysisInput = { revision, today: day };
 export async function coachInput(
   db: PoolClient,
   uid: string,
-  rev: number,
+  rev: number | null,
   today: string,
 ) {
   const state = await readPlan(db, uid);
-  checkRevision(state, rev);
+  if (rev !== null) checkRevision(state, rev);
   const data = await journal(db, uid).read();
   data.coaching_records = await coachingRecords(db, uid);
   return {

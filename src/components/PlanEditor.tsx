@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { areas, journalAnswers, type Goal, type Aim } from "@/lib/plan";
 import { quarter, credits } from "@/lib/coach/signals.mjs";
-import { DraftStatus, useDraft, useDrafts } from "./Drafts";
+import { DraftConflicts, DraftStatus, useDraft, useDrafts } from "./Drafts";
 import { type Workspace } from "./workspace";
 import { Icon } from "./Frame";
 
@@ -58,20 +58,24 @@ export default function PlanEditor({
   const isAim = draft?.kind === "aim";
   const isPurpose = draft?.kind === "purpose";
   const isQuarter = draft?.kind === "quarter";
-  const item = isAim ? draft?.aim : draft?.goal;
+  // The selected IDs are stable. Always compare with the latest server
+  // record, including after a conflict while this editor remains open.
+  const aim = aims.find((a) => a.id === draft?.aim?.id);
+  const goal = goals.find((g) => g.id === draft?.goal?.id);
+  const item = isAim ? aim : goal;
   const form = useDraft(
     "plan:" + draft?.kind + ":" + (item?.id ?? "new"),
     {
       purpose: plan.purpose,
-      link: draft?.goal?.parentId || draft?.parent?.id || draft?.aim?.id || "",
+      link: goal?.parentId || goal?.aimId || draft?.parent?.id || aim?.id || "",
       title: item?.title ?? "",
-      why: draft?.aim?.why ?? "",
-      area: String(draft?.aim?.area || "other"),
-      horizon: draft?.aim?.horizon || Number(year) + 3 + "-12-31",
-      year: draft?.goal?.period || year,
-      quarter: (draft?.goal?.period || quarter(today)).slice(-2),
-      cadence: String(draft?.goal?.targetPerWeek ?? ""),
-      measure: draft?.goal?.measure ?? "",
+      why: aim?.why ?? "",
+      area: String(aim?.area || "other"),
+      horizon: aim?.horizon || Number(year) + 3 + "-12-31",
+      year: goal?.period || year,
+      quarter: (goal?.period || quarter(today)).slice(-2),
+      cadence: String(goal?.targetPerWeek ?? ""),
+      measure: goal?.measure ?? "",
     },
     isPurpose && !plan.purpose && purpose
       ? { purpose: purpose.answer.slice(0, 1000) }
@@ -85,9 +89,9 @@ export default function PlanEditor({
   const qyear = selected?.period || year;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!draft) return;
+    if (!draft || form.conflicts.length) return;
     const ok = isPurpose
-      ? await save("purpose", v.purpose, "Purpose saved")
+      ? await save("purpose", v.purpose, "Purpose saved", plan.purpose)
       : isAim
         ? await save(
             "aim",
@@ -96,14 +100,15 @@ export default function PlanEditor({
               why: v.why,
               area: v.area,
               horizon: v.horizon,
-              id: draft.aim?.id,
+              id: aim?.id,
             },
             "Aim saved. Add a year to give it a starting point.",
+            aim ?? null,
           )
         : await save(
             "goal",
             {
-              id: draft.goal?.id,
+              id: goal?.id,
               title: v.title,
               level: draft.kind,
               period: isQuarter ? qyear + "-" + v.quarter : v.year,
@@ -115,6 +120,7 @@ export default function PlanEditor({
             isQuarter
               ? "Quarter linked. You can log a day now."
               : "Yearly goal saved.",
+            goal ?? null,
           );
     if (ok) open();
   }
@@ -129,6 +135,22 @@ export default function PlanEditor({
       : isQuarter
         ? "quarterly goal"
         : "yearly goal";
+  const labels: Record<string, string> = {
+    purpose: "Purpose",
+    title: isAim
+      ? "Aim"
+      : isQuarter
+        ? "Quarterly goal title"
+        : "Yearly goal title",
+    link: isQuarter ? "Yearly goal" : "Long-term aim",
+    why: "Why does this matter?",
+    area: "Life area",
+    horizon: "Horizon",
+    year: "Goal year",
+    quarter: "Quarter",
+    cadence: "Sessions per week",
+    measure: "Progress measure",
+  };
   return (
     <>
       <div className="heading">
@@ -147,6 +169,16 @@ export default function PlanEditor({
           <h2>
             {(item || (isPurpose && plan.purpose) ? "Edit " : "Set ") + name}
           </h2>
+          <DraftConflicts
+            draft={form}
+            label={(key) => labels[key]}
+            format={(key, value) =>
+              key === "link"
+                ? (isQuarter ? years : aims).find((x) => x.id === value)?.title
+                : undefined
+            }
+            busy={busy}
+          />
           <fieldset disabled={busy}>
             {isPurpose ? (
               <label>
@@ -155,7 +187,6 @@ export default function PlanEditor({
                   name="purpose"
                   rows={4}
                   maxLength={1000}
-                  required
                   value={v.purpose}
                   onChange={(e) => edit({ purpose: e.target.value })}
                   placeholder="The responsibility I choose to own is..."
@@ -300,7 +331,7 @@ export default function PlanEditor({
               </>
             )}
             <div className="row">
-              <button className="primary">
+              <button className="primary" disabled={!!form.conflicts.length}>
                 Save {isPurpose ? "purpose" : isAim ? "aim" : "goal"}
               </button>
               <button

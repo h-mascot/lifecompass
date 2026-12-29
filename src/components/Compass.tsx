@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useMemo } from "react";
-import { api } from "@/lib/client";
+import { api, EditConflict } from "@/lib/client";
 import {
   historyOf,
   journalAnswers,
@@ -15,7 +15,7 @@ import {
   signals,
   credits,
 } from "@/lib/coach/signals.mjs";
-import { useDraft, useDrafts, DraftStatus } from "./Drafts";
+import { useDraft, useDrafts, DraftStatus, DraftConflicts } from "./Drafts";
 import { Icon } from "./Frame";
 import PlanEditor from "./PlanEditor";
 import { Reviews, History } from "./Reviews";
@@ -44,6 +44,8 @@ export default function Compass({
   const { pending, mayLeave: discard } = useDrafts();
   const [today, setToday] = useState(localDate);
   const [date, select] = useState(today);
+  // A history link selects a day for that visit only.
+  if (tab !== "Today" && date !== today) select(today);
   const [period, setPeriod] = useState(quarter(today));
   const [analysis, setAnalysis] = useState<Analysis>();
   useEffect(() => {
@@ -63,17 +65,36 @@ export default function Compass({
     [plan, journal, today],
   );
   const findings = analysis?.result || local;
-  async function save(kind: string, value: unknown, message = "Saved") {
+  async function save(
+    kind: string,
+    value: unknown,
+    message: string,
+    expected?: unknown,
+  ) {
     lock(true);
     say("");
     try {
-      const next = await api("plan", { kind, value, revision: state.revision });
+      const next = await api(
+        "plan",
+        expected === undefined
+          ? { kind, value, revision: state.revision }
+          : { kind, value, expected },
+      );
       setState(next);
       if (kind !== "decision") setAnalysis(undefined);
       say(message);
       return true;
     } catch (e) {
-      say((e as Error).message);
+      if (e instanceof EditConflict) {
+        try {
+          setState(await api("plan"));
+          setAnalysis(undefined);
+          if (expected === undefined)
+            say("Your plan changed. Review the update and try again.");
+        } catch {
+          say("Could not load the latest plan. Your draft is here. Try again.");
+        }
+      } else say((e as Error).message);
       return false;
     } finally {
       lock(false);
@@ -86,7 +107,8 @@ export default function Compass({
       const response = await api("coach", {
         today,
         proposal,
-        revision: state.revision,
+        append: true,
+        useModel: state.optIn,
       });
       if (response.state) {
         setState(response.state);
@@ -105,8 +127,8 @@ export default function Compass({
     state,
     today,
     journal,
-    go: (t: string) => {
-      if (discard()) go(t);
+    go: (t: string, year?: string) => {
+      if (discard()) go(t, year);
     },
     busy,
     save,
@@ -186,11 +208,12 @@ function Today({
     (d) => d.date >= offset(today, -6) && d.date <= today,
   );
   const log = days.find((d) => d.date === date);
-  const form = useDraft("day:" + date, {
+  const saved = {
     did: log?.did ?? "",
     note: log?.note ?? "",
     goalIds: [...(log?.goalIds ?? [])].sort(),
-  });
+  };
+  const form = useDraft("day:" + date, saved);
   const { values, edit } = form;
   const goals = plan.goals.filter((g) => active(g, date));
   const entries = journalAnswers(journal);
@@ -227,14 +250,14 @@ function Today({
       <div className="heading">
         <div>
           <small>
-            {fmt(today, {
+            {fmt(date, {
               weekday: "long",
               day: "numeric",
               month: "long",
               year: "numeric",
             })}
           </small>
-          <h1>Today</h1>
+          <h1>{date === today ? "Today" : "Daily review"}</h1>
         </div>
         <button
           className="plain"
@@ -305,16 +328,39 @@ function Today({
           <form
             onSubmit={async (event) => {
               event.preventDefault();
+              if (form.conflicts.length) return;
               if (
                 await save(
                   "day",
                   { date, ...values, energy: log?.energy ?? null },
                   "",
+                  { date, ...saved, energy: log?.energy ?? null },
                 )
               )
                 form.commit();
             }}
           >
+            <DraftConflicts
+              draft={form}
+              busy={busy}
+              label={(key) =>
+                key === "did"
+                  ? "What did you do?"
+                  : key === "note"
+                    ? "What got in the way?"
+                    : "Goals served"
+              }
+              format={(_, value) =>
+                Array.isArray(value)
+                  ? value
+                      .map(
+                        (id) =>
+                          plan.goals.find((g) => g.id === id)?.title ?? id,
+                      )
+                      .join("\n")
+                  : undefined
+              }
+            />
             <fieldset disabled={busy}>
               <label>
                 What did you do?
@@ -372,7 +418,7 @@ function Today({
                   success="Review saved"
                   idle="About a minute"
                 />
-                <button className="primary">
+                <button className="primary" disabled={!!form.conflicts.length}>
                   <Icon name={log && !form.dirty ? "Check" : "Pen"} />
                   {log ? "Update review" : "Save review"}
                 </button>

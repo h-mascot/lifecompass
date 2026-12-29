@@ -1,5 +1,5 @@
 import { DraftStatus, DraftConflicts, type ConflictState } from "./Drafts";
-import { useState } from "react";
+import { useState, useRef, useLayoutEffect } from "react";
 import { Comparison, useReview } from "./AgentReview";
 import type { ReviewData } from "@/lib/review-options";
 type Annotations = {
@@ -29,6 +29,49 @@ export function ReflectionVersion({ entry }: { entry: Entry }) {
           : "Earlier version · " + entry.version_number}
       </strong>
     </span>
+  );
+}
+
+export type VersionChoice = {
+  earlier: Entry;
+  current: Entry;
+  choose: (target?: Entry) => void;
+};
+
+export function VersionDialog({ earlier, current, choose }: VersionChoice) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return (
+    <dialog
+      className="panel versionChoice"
+      ref={dialog}
+      aria-labelledby="version-title"
+      aria-describedby="version-detail"
+      onCancel={() => choose()}
+    >
+      <small>
+        {current.year} · {PERIOD_INFO[current.period].name}
+      </small>
+      <h2 id="version-title">Which reflection should keep your edits?</h2>
+      <p id="version-detail">
+        {MODE_INFO[current.mode].name} became the current version while you were
+        writing in {MODE_INFO[earlier.mode].name}. Nothing has been saved yet.
+        You can compare any answers that changed in both places.
+      </p>
+      <div className="grid">
+        <button className="primary" onClick={() => choose(current)}>
+          Carry into current version
+        </button>
+        <button onClick={() => choose(earlier)}>Keep in earlier version</button>
+        <button className="text" onClick={() => choose()}>
+          Keep editing
+        </button>
+      </div>
+    </dialog>
   );
 }
 

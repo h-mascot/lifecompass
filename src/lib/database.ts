@@ -29,7 +29,7 @@ export function draftConflict() {
   return new Failure(409, "This changed elsewhere. Your draft is still here.");
 }
 
-function isMap(value: unknown): value is Record<string, unknown> {
+export function isMap(value: unknown): value is Record<string, unknown> {
   return (
     !!value &&
     typeof value === "object" &&
@@ -60,6 +60,16 @@ function reconcile(
     !isMap(proposed)
   )
     throw draftConflict();
+  return mergeFields(base, proposed, stored);
+}
+
+// Compare one editable control at a time against the locked record. A
+// different value on both sides aborts the whole write, including siblings.
+export function mergeFields(
+  base: Record<string, unknown>,
+  proposed: Record<string, unknown>,
+  stored: Record<string, unknown>,
+) {
   const merged = new Map(Object.entries(stored));
   for (const field of new Set([
     ...Object.keys(base),
@@ -236,6 +246,7 @@ and ($3::int is null or year=$3) and ($4::text is null or period=$4) and ($5::te
       answers: Record<string, unknown>;
       expected: Record<string, unknown>;
       resume: boolean;
+      requireCurrent: boolean;
     }>,
     overwrite = true,
   ) {
@@ -266,6 +277,15 @@ and ($3::int is null or year=$3) and ($4::text is null or period=$4) and ($5::te
       )
     ).rows[0];
     if (!source) throw new Failure(404, "Reflection unavailable");
+    // Upgrades lock the same parent. Read the version view after acquiring
+    // that lock, before any completion, answer or shared-context writes.
+    if (action === "save" && b.requireCurrent) {
+      const current = await query(
+        "select is_current from reflection_versions where user_id=$1 and id=$2",
+        b.id,
+      );
+      if (!current.rows[0]?.is_current) throw draftConflict();
+    }
     if (action === "delete") {
       await query("delete from reflections where user_id=$1 and id=$2", b.id);
       return { deleted: true };

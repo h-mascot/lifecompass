@@ -15,7 +15,11 @@ import {
 } from "@/lib/journal";
 import { MODE_INFO, PERIOD_INFO } from "@/lib/types";
 import { QUESTIONS } from "@/lib/questions";
-import Editor, { ReflectionVersion } from "@/components/Editor";
+import Editor, {
+  ReflectionVersion,
+  VersionDialog,
+  type VersionChoice,
+} from "@/components/Editor";
 import Insights from "@/components/Insights";
 import AgentSettings from "@/components/AgentSettings";
 function highlight(value: string, q: string) {
@@ -42,12 +46,14 @@ export default function Dashboard() {
 function Workspace() {
   const [data, set] = useState<Journal>(),
     [tab, view] = useState("Today"),
+    [journalYear, setJournalYear] = useState<string>(),
     [historyDays, setHistoryDays] = useState(false),
     [state, setState] = useState<State>(),
     [id, select] = useState(""),
     [focus, point] = useState(""),
     [msg, say] = useState(""),
     [busy, lock] = useState(false);
+  const [choice, setChoice] = useState<VersionChoice>();
   const [reviewData, setReviewData] = useState<ReviewData>();
   const all = data ? entries(data) : [];
   const entry = tab === "Write" ? all.find((r) => r.id === id) : undefined;
@@ -93,7 +99,8 @@ function Workspace() {
     if (tab === "Write" && focus)
       document.getElementById("q-" + focus)?.scrollIntoView();
   }, [focus, tab, id]);
-  function go(t: string, daysOnly = false) {
+  function go(t: string, daysOnly = false, year?: string) {
+    setJournalYear(year);
     setHistoryDays(daysOnly);
     view(t);
     say("");
@@ -103,6 +110,76 @@ function Workspace() {
     select(key);
     point(question);
     go("Write");
+  }
+  async function writeJournal(action: string, body: object) {
+    const answers = { ...draft };
+    for (const q of QUESTIONS) {
+      const value = answers[q.id];
+      if (q.type !== "list" || !Array.isArray(value)) continue;
+      // Keep raw line breaks while typing. Count and store only actual items.
+      const items = value.filter((line) => String(line).trim());
+      if (items.length > q.listCount!)
+        throw Error(
+          q.title +
+            " accepts up to " +
+            q.listCount +
+            " lines. Your draft is still here.",
+        );
+      answers[q.id] = items;
+    }
+    let target = entry;
+    while (target && data) {
+      try {
+        return await api(action, {
+          ...body,
+          id: target.id,
+          requireCurrent: target.is_current,
+          answers,
+          expected,
+          contexts: notes,
+        });
+      } catch (e) {
+        if (!(e instanceof EditConflict)) throw e;
+        const [journal, reviews] = await Promise.all([
+          api("journal"),
+          api("review-data"),
+        ]);
+        const versions = entries(journal);
+        const saved = versions.find((r) => r.id === target!.id);
+        if (!saved)
+          throw Error("Reflection unavailable. Your draft is still here.");
+        if (action === "save" && target.is_current && !saved.is_current) {
+          const current = versions.find(
+            (r) =>
+              r.is_current &&
+              r.year === saved.year &&
+              r.period === saved.period,
+          );
+          if (!current)
+            throw Error("Could not find the current reflection. Try again.");
+          // Keep the original baseline and the requested action, including
+          // Finish or a pending navigation. Only a choice retries the write.
+          target = await new Promise<Entry | undefined>((choose) =>
+            setChoice({ earlier: saved, current, choose }),
+          );
+          setChoice(undefined);
+          if (!target) {
+            say(
+              "This reflection changed versions. Choose where to save when you’re ready.",
+            );
+            return;
+          }
+          continue;
+        }
+        set({ ...journal, coaching_records: data.coaching_records });
+        setReviewData(reviews);
+        if (saved.id !== id) {
+          form.retarget("journal:" + saved.id);
+          select(saved.id);
+        }
+        return;
+      }
+    }
   }
   async function submit(action: string, body: object | string) {
     if (form.conflicts.length) {
@@ -121,28 +198,11 @@ function Workspace() {
     lock(true);
     say("");
     try {
-      if (action === "save" || action === "upgrade") {
-        for (const q of QUESTIONS) {
-          const value = draft[q.id];
-          if (
-            q.type === "list" &&
-            Array.isArray(value) &&
-            value.length > q.listCount!
-          )
-            throw Error(
-              q.title +
-                " accepts up to " +
-                q.listCount +
-                " lines. Your draft is still here.",
-            );
-        }
-      }
-      if (
-        (action === "save" || action === "upgrade") &&
-        typeof body !== "string"
-      )
-        body = { ...body, expected, contexts: notes };
-      const result = await api(action, body);
+      const result =
+        (action === "save" || action === "upgrade") && typeof body !== "string"
+          ? await writeJournal(action, body)
+          : await api(action, body);
+      if (!result) return;
       if (action === "logout") {
         exitAfterLogout();
         return;
@@ -172,22 +232,13 @@ function Workspace() {
             result.conflicts +
             " conflicts merged",
         );
-      else if (action === "save") form.commit();
-      else open(result.id);
+      else if (action === "save") {
+        form.commit("journal:" + result.id);
+        select(result.id);
+      } else open(result.id);
       return true;
     } catch (e) {
-      if (e instanceof EditConflict && entry && data) {
-        try {
-          const [journal, reviews] = await Promise.all([
-            api("journal"),
-            api("review-data"),
-          ]);
-          set({ ...journal, coaching_records: data.coaching_records });
-          setReviewData(reviews);
-        } catch {
-          say(e.message + " Could not load the saved version. Try again.");
-        }
-      } else say((e as Error).message);
+      say((e as Error).message);
     } finally {
       lock(false);
     }
@@ -206,6 +257,7 @@ function Workspace() {
       refresh={refresh}
     >
       <Frame {...{ tab, busy, leave }}>
+        {choice && <VersionDialog {...choice} />}
         <p className="status" role="status">
           {msg}
         </p>
@@ -216,7 +268,7 @@ function Workspace() {
               setState,
               tab,
               historyDays,
-              go,
+              go: (t: string, year?: string) => go(t, false, year),
               journal: data,
               busy,
               lock,
@@ -249,6 +301,7 @@ function Workspace() {
         {(tab === "Timeline" || tab === "Today" || emptyInsights) && (
           <StartReflection
             key={tab}
+            initialYear={journalYear}
             rows={rows}
             busy={busy}
             start={(values) => {
@@ -435,7 +488,13 @@ function Workspace() {
             >
               <label>
                 Journal file
-                <input type="file" name="archive" required />
+                <input
+                  type="file"
+                  name="archive"
+                  required
+                  disabled={busy}
+                  onChange={() => say("")}
+                />
               </label>
               <button className="primary" disabled={busy}>
                 Import file
@@ -558,15 +617,19 @@ function ReflectionFilters({
 }
 
 function StartReflection({
+  initialYear,
   rows,
   busy,
   start,
 }: {
+  initialYear?: string;
   rows: Entry[];
   busy: boolean;
   start: (values: object) => void;
 }) {
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [year, setYear] = useState(
+    initialYear ?? String(new Date().getFullYear()),
+  );
   const [period, setPeriod] = useState("year_end");
   const current = rows.find(
     (r) => r.year === Number(year) && r.period === period,

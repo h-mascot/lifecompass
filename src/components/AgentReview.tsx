@@ -129,7 +129,7 @@ function EvidenceForm({
     (x) => x.source === source && x.year === year,
   );
   const form = useDraft("evidence:" + source + ":" + year, {
-    excerpt: current?.excerpt ?? "",
+    excerpt: enabled ? (current?.excerpt ?? "") : undefined,
   });
   return (
     <div className="rule">
@@ -184,11 +184,11 @@ function EvidenceForm({
             <textarea
               name="excerpt"
               aria-label={"Evidence for " + sources[source] + " in " + year}
-              required
+              required={!current}
               maxLength={2000}
               rows={3}
               disabled={busy}
-              value={form.values.excerpt}
+              value={form.values.excerpt ?? ""}
               onChange={(e) => form.edit({ excerpt: e.target.value })}
               placeholder="A dated outcome or goal. Exclude customer information."
             />
@@ -196,7 +196,7 @@ function EvidenceForm({
           <p className="muted">
             Only enabled excerpts from this year reach the built-in assessor
             when you ask. Leave out private identifiers and your
-            self-assessment.
+            self-assessment. Clear and save to withdraw this excerpt.
           </p>
           <div className="row">
             <button

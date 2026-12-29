@@ -48,16 +48,21 @@ const submission = z.strictObject({
 type Submission = z.infer<typeof submission>;
 const slotSchema = z.strictObject(slot);
 type Slot = z.infer<typeof slotSchema>;
+const ownerText = z
+  .string()
+  .trim()
+  .max(2000)
+  .refine((value) => !value.includes("\0"));
 const performanceInput = z.strictObject({
   expected: z.record(z.string(), z.union([z.string(), rating])).optional(),
   year,
   agent_name: agentName,
   answers: z
     .strictObject({
-      delivery: text.max(2000).optional(),
-      judgment: text.max(2000).optional(),
+      delivery: ownerText.optional(),
+      judgment: ownerText.optional(),
       reliability: rating.optional(),
-      mandate: text.max(2000).optional(),
+      mandate: ownerText.optional(),
     })
     .refine((v) => Object.keys(v).length > 0),
 });
@@ -65,13 +70,24 @@ const sourceInput = z.strictObject({ source, enabled: z.boolean() });
 const evidenceInput = z.strictObject({
   year,
   source,
-  excerpt: text.max(2000),
+  excerpt: ownerText,
   expected: z.string().max(2000).optional(),
 });
 
 function parse<T extends z.ZodType>(schema: T, raw: unknown) {
   const r = schema.safeParse(raw);
-  if (!r.success) throw new Failure(400, "Check the review fields");
+  if (!r.success) {
+    const key = String(r.error.issues[0].path.at(-1) ?? "");
+    const names: Record<string, string> = {
+      agent_name: "Agent to review",
+      year: "Year",
+      excerpt: "Evidence",
+      source: "Evidence source",
+      answers: "Agent performance answers",
+      ...Object.fromEntries(performanceQuestions.map((q) => [q.id, q.title])),
+    };
+    throw new Failure(400, "Check " + (names[key] ?? "the review field") + ".");
+  }
   return r.data;
 }
 export async function changeSource(db: PoolClient, uid: string, body: unknown) {
@@ -101,15 +117,37 @@ export async function supplyEvidence(
   body: unknown,
 ) {
   const b = parse(evidenceInput, body);
-  if (!(await activeSources(db, uid, true)).includes(b.source))
-    throw new Failure(403, "Source is disabled");
-  const result = await db.query(
-    `insert into review_evidence as r(user_id,source,year,excerpt) values($1,$2,$3,$4)
- on conflict(user_id,source,year) do update set excerpt=excluded.excerpt
- where $5::text is null or r.excerpt=$5 or r.excerpt=excluded.excerpt`,
-    [uid, b.source, b.year, b.excerpt, b.expected],
+  // The source lock also serializes creation after an excerpt was cleared.
+  // Empty evidence must never reach a new assessment as a citation.
+  const enabled = await db.query(
+    "select 1 from review_sources where user_id=$1 and source=$2 and enabled for update",
+    [uid, b.source],
   );
-  if (!result.rowCount) throw draftConflict();
+  if (!enabled.rowCount) throw new Failure(403, "Source is disabled");
+  const key = [uid, b.source, b.year];
+  const saved = await db.query(
+    "select excerpt from review_evidence where user_id=$1 and source=$2 and year=$3",
+    key,
+  );
+  const original = saved.rows[0]?.excerpt ?? "";
+  if (
+    b.expected !== undefined &&
+    original !== b.expected &&
+    original !== b.excerpt
+  )
+    throw draftConflict();
+  if (b.excerpt) {
+    await db.query(
+      `insert into review_evidence(user_id,source,year,excerpt) values($1,$2,$3,$4)
+       on conflict(user_id,source,year) do update set excerpt=excluded.excerpt`,
+      [...key, b.excerpt],
+    );
+  } else {
+    await db.query(
+      "delete from review_evidence where user_id=$1 and source=$2 and year=$3",
+      key,
+    );
+  }
   return { saved: true };
 }
 export async function savePerformance(

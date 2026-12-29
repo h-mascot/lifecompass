@@ -134,8 +134,10 @@ export function useDraft<T extends Record<string, unknown>>(
     set({ key, edits, baseline, confirmed: false });
   }
   // Call only after the write and authoritative readback both succeed.
-  function clear(confirmed: boolean) {
-    set((old) => (old.key === key ? { ...old, edits: {}, confirmed } : old));
+  function clear(confirmed: boolean, nextKey = key) {
+    set((old) =>
+      old.key === key ? { ...old, key: nextKey, edits: {}, confirmed } : old,
+    );
   }
   return {
     values: { ...saved, ...changes },
@@ -144,7 +146,10 @@ export function useDraft<T extends Record<string, unknown>>(
     resolve,
     dirty,
     edit,
-    commit: () => clear(true),
+    commit: (nextKey?: string) => clear(true, nextKey),
+    // Moving to a successor preserves both the edits and their originals.
+    // Its current values can then surface ordinary field conflicts.
+    retarget: (nextKey: string) => set({ ...record, key: nextKey }),
     discard: () => clear(false),
     confirmed: !dirty && record.confirmed,
   };
@@ -158,10 +163,12 @@ export type ConflictState = {
 export function DraftConflicts({
   draft,
   label,
+  format,
   busy,
 }: {
   draft: ConflictState;
   label: (field: string) => string;
+  format?: (field: string, value: unknown) => string | undefined;
   busy: boolean;
 }) {
   const first = draft.conflicts[0]?.field;
@@ -172,8 +179,10 @@ export function DraftConflicts({
     panel.current?.scrollIntoView({ block: "center" });
   }, [first]);
   if (!first) return null;
-  const describe = (v: unknown) =>
-    (Array.isArray(v) ? v.join("\n") : String(v ?? "")) || "Empty";
+  const describe = (field: string, v: unknown) =>
+    format?.(field, v) ||
+    (Array.isArray(v) ? v.join("\n") : String(v ?? "")) ||
+    "Empty";
   return (
     <section className="draftConflict" role="alert" tabIndex={-1} ref={panel}>
       <h2>Changed elsewhere</h2>
@@ -189,7 +198,7 @@ export function DraftConflicts({
           <div className="grid pair">
             <div>
               <small>Saved elsewhere</small>
-              <p>{describe(latest)}</p>
+              <p>{describe(field, latest)}</p>
               <button
                 type="button"
                 disabled={busy}
@@ -200,7 +209,7 @@ export function DraftConflicts({
             </div>
             <div>
               <small>Your draft</small>
-              <p>{describe(mine)}</p>
+              <p>{describe(field, mine)}</p>
               <button
                 type="button"
                 disabled={busy}

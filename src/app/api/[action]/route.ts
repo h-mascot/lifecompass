@@ -338,14 +338,17 @@ async function route(
       const proposal =
         body.proposal === undefined ? null : proposed(body.proposal);
       await limit("coach:" + uid, 40);
+      // Browser checks append a new record. Read the latest plan for the
+      // analysis and append to the latest locked plan after inference.
+      const append = body.append === true;
       const { state, history } = await transaction(
-        (db) => coachInput(db, uid, body.revision, today),
+        (db) => coachInput(db, uid, append ? null : body.revision, today),
         true,
       );
       // Never hold a database client while the optional inference request runs.
       const analysis: Analysis = await evaluate(
         { ...history, proposals: proposal ? [proposal] : [] },
-        { optIn: state.optIn },
+        { optIn: state.optIn && (!append || body.useModel === true) },
       );
       if (proposal) {
         const checked = {
@@ -355,11 +358,18 @@ async function route(
         };
         const updated = await transaction(async (db) => {
           await audit(db, uid, action);
-          return changePlan(db, uid, body, checked);
+          return changePlan(
+            db,
+            uid,
+            append
+              ? { kind: "proposal", expected: null }
+              : { kind: "proposal", revision: body.revision },
+            checked,
+          );
         });
         return json({ analysis, state: updated });
       }
-      return json({ analysis });
+      return json({ analysis, state });
     }
     if (req.method === "POST" && action === "import") {
       let dump;

@@ -52,7 +52,12 @@ export async function putContext(
   overwrite = true,
 ) {
   const parsed = ownerContext.safeParse(input);
-  if (!parsed.success) throw new Failure(400, "Invalid rating context");
+  if (!parsed.success)
+    throw new Failure(
+      400,
+      "Check rating context " +
+        String(parsed.error.issues[0].path[0] ?? "fields").replaceAll("_", " "),
+    );
   const { year, question_id, area_id, context, expected } = parsed.data;
   const result = await db.query(
     `insert into rating_context as c(user_id,year,question_id,area_id,context) values($1,$2,$3,$4,$5)

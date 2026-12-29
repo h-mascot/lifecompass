@@ -1,6 +1,6 @@
 import { AgentPerformance } from "./AgentReview";
 import { useState } from "react";
-import { useDraft, DraftStatus } from "./Drafts";
+import { useDraft, DraftStatus, DraftConflicts } from "./Drafts";
 import { fmt, type Workspace } from "./workspace";
 import { rollup, type Day, type Plan, type Review } from "@/lib/plan";
 import { quarter } from "@/lib/coach/signals.mjs";
@@ -31,17 +31,34 @@ function ReviewForm({
   period: string;
 }) {
   const yearly = period.length === 4;
-  const form = useDraft("review:" + period, {
+  const saved = {
     reflection: current?.reflection ?? "",
     next: current?.next ?? "",
-  });
+  };
+  const form = useDraft("review:" + period, saved);
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await save("review", { period, ...form.values }, "")) form.commit();
+        if (form.conflicts.length) return;
+        if (
+          await save("review", { period, ...form.values }, "", {
+            period,
+            ...saved,
+          })
+        )
+          form.commit();
       }}
     >
+      <DraftConflicts
+        draft={form}
+        busy={busy}
+        label={(key) =>
+          key === "next"
+            ? "What will you own next " + (yearly ? "year?" : "quarter?")
+            : "Where did your time match your priorities?"
+        }
+      />
       <fieldset disabled={busy}>
         <label>
           Where did your time match your priorities?
@@ -73,7 +90,7 @@ function ReviewForm({
             exists={!!current}
             success="Saved to history"
           />
-          <button className="primary">
+          <button className="primary" disabled={!!form.conflicts.length}>
             {current ? "Update" : "Save"} {yearly ? "yearly" : "quarterly"}{" "}
             review
           </button>
@@ -200,7 +217,7 @@ export function Reviews({
             <ReviewForm key={period} {...{ period, current, busy, save }} />
           </section>
           {yearly && (
-            <button onClick={() => go("Timeline")}>
+            <button onClick={() => go("Timeline", year)}>
               Open full yearly journal <Icon name="Arrow" />
             </button>
           )}

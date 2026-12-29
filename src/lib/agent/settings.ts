@@ -31,7 +31,11 @@ export async function changeToken(
       if (err instanceof z.ZodError)
         throw new Failure(
           400,
-          "Check the agent name, permissions and lifetime",
+          err.issues[0].path[0] === "agent"
+            ? "Check Agent name."
+            : err.issues[0].path[0] === "days"
+              ? "Check the token lifetime."
+              : "Check the token permissions.",
         );
       throw err;
     }

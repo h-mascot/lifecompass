@@ -28,10 +28,15 @@ export type Workspace = {
   state: State;
   cite: (ids: string[]) => ReactNode;
   journal: Journal;
-  go: (tab: string) => void;
+  go: (tab: string, year?: string) => void;
   busy: boolean;
   today: string;
-  save: (kind: string, value: unknown, message?: string) => Promise<boolean>;
+  save: (
+    kind: string,
+    value: unknown,
+    message: string,
+    expected?: unknown,
+  ) => Promise<boolean>;
 };
 
 export function citations(plan: Plan, journal: Journal) {

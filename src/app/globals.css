@@ -443,3 +443,12 @@ fieldset {
   margin-top: auto;
   scroll-margin-bottom: 10rem;
 }
+
+dialog.versionChoice {
+  margin: auto;
+  width: min(28rem, 92vw);
+  color: var(--ink);
+}
+.versionChoice::backdrop {
+  background: #0d222c80;
+}
