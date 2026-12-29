@@ -55,7 +55,10 @@ export async function verifyDrafts(page, width) {
     );
   };
   const openYear = async () => {
-    await click("Reviews");
+    await page
+      .getByRole("navigation", { name: "Workspace" })
+      .getByRole("button", { name: "Reviews", exact: true })
+      .click();
     await click("Year");
   };
   const openMira = async () => {
