@@ -512,13 +512,29 @@ test("model receives only enabled owner evidence and refuses prohibited provider
   });
 });
 test("archive, insights, completion, upgrade and parity between discovery and successful calls", async () => {
-  await ask("get_insights", { year });
-  await ask("finish_review", { review_id });
-  assert.ok((await ask("get_review", { review_id })).review.completed);
-  const { id } = await ask("upgrade_review", { review_id, mode: "ok" });
+  // Give this workflow its own per-token budget, independent of planner calls.
+  const archivist = client(
+    await issue(
+      owner,
+      [
+        "reviews:read",
+        "reviews:write",
+        "journal:import",
+        "context:read",
+        "assessment:read",
+        "plan:read",
+      ],
+      "Archivist",
+    ),
+  );
+  const archiveCall = (name, args) => call(archivist, name, args);
+  await archiveCall("get_insights", { year });
+  await archiveCall("finish_review", { review_id });
+  assert.ok((await archiveCall("get_review", { review_id })).review.completed);
+  const { id } = await archiveCall("upgrade_review", { review_id, mode: "ok" });
   assert.equal(
-    (await ask("get_review", { review_id: id })).review.answers.accomplishments
-      .length,
+    (await archiveCall("get_review", { review_id: id })).review.answers
+      .accomplishments.length,
     22,
   );
   const archive = JSON.stringify({
@@ -527,18 +543,18 @@ test("archive, insights, completion, upgrade and parity between discovery and su
     ],
     responses: [],
   });
-  await ask("import_journal", { archive });
+  await archiveCall("import_journal", { archive });
   assert.equal(
-    (await ask("get_review", { review_id: "archived" })).review.year,
+    (await archiveCall("get_review", { review_id: "archived" })).review.year,
     2023,
   );
-  const exported = await ask("export_journal");
+  const exported = await archiveCall("export_journal");
   assert.ok(
     exported.rating_context.length &&
       exported.assessments.length &&
       exported.compass.plan.days.length,
   );
-  const { tools } = await agent.listTools();
+  const { tools } = await archivist.listTools();
   for (const [capability, name] of Object.entries(capabilities)) {
     assert.ok(
       tools.some((t) => t.name === name),
