@@ -6,6 +6,10 @@ export BASE_URL=http://localhost:35198
 export APP_ORIGIN=$BASE_URL
 export DATABASE_URL=postgresql://compass@127.0.0.1:55498/postgres
 export RESEND_API_KEY='' MAIL_FROM='' NEXT_TELEMETRY_DISABLED=1
+# Never let a developer's configured coach receive test histories. The model
+# integration test owns a loopback fixture only for its consent checks.
+export COACH_BASE_URL=http://127.0.0.1:35197/v1 COACH_MODEL=synthetic-2026-12-29
+export COACH_API_KEY="$(openssl rand -hex 24)" COACH_TIMEOUT_MS=3000
 umask 077
 root=/tmp/lifecompass-pg14
 mkdir "$root"
@@ -61,5 +65,6 @@ for i in {1..60}; do
 done
 kill -0 "$server"
 node_modules/.bin/tsc --target es2022 --module commonjs --skipLibCheck --outDir "$root/unit" src/lib/insights.ts src/lib/auth.ts src/lib/import/index.ts
-NODE_PATH="$PWD/node_modules" INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs tests/import.mjs
+NODE_PATH="$PWD/node_modules" INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs tests/import.mjs tests/upgrade-v2.mjs tests/coach-v2.mjs tests/planning-v2.mjs
 node tests/browser.mjs
+node tests/browser-v2.mjs
