@@ -126,6 +126,16 @@ function nextMonth(month) {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-01`;
 }
 
+async function utcMonth(db) {
+  return String(
+    (
+      await db.query(
+        "select to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-01') as month",
+      )
+    ).rows[0].month,
+  );
+}
+
 function micros(tokens, price) {
   if (!Number.isSafeInteger(tokens) || tokens < 0) return null;
   return Math.ceil((tokens * price) / TOKENS_PER_MILLION);
@@ -227,19 +237,15 @@ async function lockMonth(db, month, cap) {
 
 export async function reserve(uid, bodyString, env = process.env) {
   const cost = reservationCost(bodyString);
-  const month = currentMonth();
   const cap = capMicros(env);
-  const reset = resetAt(nextMonth(month));
-  if (cost.reserved > cap) throw new CoachLimitError(reset);
+  if (cost.reserved > cap)
+    throw new CoachLimitError(resetAt(nextMonth(currentMonth())));
   return transaction(async (db) => {
+    const month = await utcMonth(db);
+    const reset = resetAt(nextMonth(month));
     await authorized(db, uid, env, true);
     const row = await lockMonth(db, month, cap);
-    const now = (
-      await db.query(
-        "select to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-01') as month",
-      )
-    ).rows[0].month;
-    const current = String(now);
+    const current = await utcMonth(db);
     if (current !== month)
       throw new Error("Budget month rolled over; retry reservation");
     const spent = Number(row.spent_micros);
@@ -316,9 +322,9 @@ export async function settle(reservation, usage) {
 export async function budgetStatus(uid) {
   const env = process.env;
   if (!uid || !isAllowed(uid, env)) return null;
-  const month = currentMonth();
   const cap = capMicros(env);
   return transaction(async (db) => {
+    const month = await utcMonth(db);
     const row = (
       await db.query(
         `select u.id, b.spent_micros, b.reserved_micros, b.cap_micros
