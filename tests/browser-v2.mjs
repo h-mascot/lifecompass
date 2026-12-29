@@ -484,8 +484,18 @@ try {
       await findVersions();
       await openVersion("Quick · Earlier version", updated);
       await verifyDrafts(page, width);
+      await click("Today");
+      await page.locator("[name=did]").fill("An unfinished day");
+      const prompts = [];
+      const confirmLogout = async (dialog) => {
+        prompts.push(dialog.type());
+        await dialog.accept();
+      };
+      page.on("dialog", confirmLogout);
       await click("Sign out");
       await button("Sign in").waitFor();
+      page.off("dialog", confirmLogout);
+      assert.deepEqual(prompts, ["confirm"]);
       assert.deepEqual(errors, []);
       console.log(
         width +

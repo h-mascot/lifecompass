@@ -9,6 +9,18 @@ import {
   type ReactNode,
 } from "react";
 
+function warn(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+// The owner already confirmed leaving. Keep protection through the logout
+// request (it can fail), but don't prompt again after the session is gone.
+export function exitAfterLogout() {
+  window.removeEventListener("beforeunload", warn);
+  location.replace("/auth");
+}
+
 type Registry = {
   register: (key: string) => () => void;
   pending: boolean;
@@ -32,10 +44,6 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const pending = keys.length > 0;
   useLayoutEffect(() => {
     if (!pending) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = true;
-    };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [pending]);

@@ -1,5 +1,10 @@
 "use client";
-import { DraftProvider, useDrafts, useDraft } from "@/components/Drafts";
+import {
+  DraftProvider,
+  useDrafts,
+  useDraft,
+  exitAfterLogout,
+} from "@/components/Drafts";
 import { ReviewProvider } from "@/components/AgentReview";
 import type { ReviewData } from "@/lib/review-options";
 import { useEffect, useState } from "react";
@@ -138,6 +143,15 @@ function Workspace() {
     go("Write");
   }
   async function submit(action: string, body: object | string) {
+    if (
+      action === "upgrade" &&
+      !entry?.successor_id &&
+      !mayLeave(
+        "journal:",
+        "Save these changes in the upgraded reflection? The earlier version will keep its original answers.",
+      )
+    )
+      return;
     lock(true);
     say("");
     try {
@@ -165,7 +179,7 @@ function Workspace() {
         body = { ...body, contexts: notes };
       const result = await api(action, body);
       if (action === "logout") {
-        location.replace("/auth");
+        exitAfterLogout();
         return;
       }
       if (

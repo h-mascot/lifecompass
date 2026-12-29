@@ -77,7 +77,20 @@ try {
       await field("Dreams & Wishes").fill("Run a marathon");
       await field("Word of the Year").fill("Momentum");
       await field("Three Words").fill("Calm\nStrong\nReady");
-      await click("Upgrade to ok");
+      for (const accept of [false, true]) {
+        const prompt = page.waitForEvent("dialog");
+        const upgrade = click("Upgrade to ok");
+        const question = await prompt;
+        assert.match(question.message(), /upgraded reflection/);
+        if (accept) await question.accept();
+        else await question.dismiss();
+        await upgrade;
+        if (!accept)
+          assert.equal(
+            await field("Word of the Year").inputValue(),
+            "Momentum",
+          );
+      }
       await button("Upgrade to deep").waitFor();
       assert.equal(await field("Word of the Year").inputValue(), "Momentum");
       await click("Upgrade to deep");
