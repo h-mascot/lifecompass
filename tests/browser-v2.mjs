@@ -1,0 +1,290 @@
+import { chromium } from "playwright";
+import { randomUUID } from "node:crypto";
+import { strict as assert } from "node:assert";
+import { join } from "node:path";
+
+const browser = await chromium.launch();
+const shots = process.env.COMPASS_SHOTS;
+const base = process.env.BASE_URL;
+try {
+  for (const width of [1280, 390]) {
+    const page = await browser.newPage({
+      viewport: { width, height: width === 390 ? 844 : 860 },
+      colorScheme: "light",
+      reducedMotion: "reduce",
+    });
+    page.setDefaultTimeout(7000);
+    // A fixed browser calendar keeps this test in the middle of a quarter.
+    await page.clock.setFixedTime(new Date("2026-12-29T12:00:00"));
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text());
+    });
+    await page.exposeFunction("cspProblem", (s) => errors.push(s));
+    await page.addInitScript(() =>
+      document.addEventListener("securitypolicyviolation", (e) =>
+        window.cspProblem(e.violatedDirective),
+      ),
+    );
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const click = (name) => button(name).click();
+    const field = (name) => page.getByLabel(name, { exact: true });
+    const text = (s) => page.getByText(s, { exact: true });
+    async function screen(view, all = true) {
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => scrollTo(0, 0));
+      const measure = await page.evaluate(() => ({
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        stripes: Array.from(
+          document.querySelectorAll(".entry,.panel,.suggestion,.leaf"),
+        ).filter((x) => parseFloat(getComputedStyle(x).borderLeftWidth) > 1)
+          .length,
+        dash: /[–—]/.test(document.body.innerText),
+      }));
+      assert.deepEqual(measure, { overflow: 0, stripes: 0, dash: false }, view);
+      assert.deepEqual(errors, [], view);
+      if (!shots) return;
+      const snap = async (suffix) =>
+        page.screenshot({
+          path: join(shots, "after-" + width + "-" + view + suffix + ".png"),
+          fullPage: all,
+        });
+      await snap("");
+      await click("Use dark mode");
+      await snap("-dark");
+      await click("Use light mode");
+    }
+    async function saved(label) {
+      const pending = page.waitForResponse(
+        (r) => r.url().endsWith("/api/plan") && r.request().method() === "POST",
+      );
+      await click(label);
+      const response = await pending;
+      assert.equal(response.status(), 200, await response.text());
+      await page
+        .getByRole("status")
+        .filter({ hasText: /saved|linked|Accepted|Dismissed|complete/ })
+        .first()
+        .waitFor();
+    }
+    try {
+      await page.goto(base + "/auth", { waitUntil: "networkidle" });
+      await screen("auth", false);
+      await click("Create account");
+      await field("Email").fill(randomUUID() + "@example.test");
+      await field("Password").fill(randomUUID());
+      await click("Sign up");
+      await button("Start reflection").waitFor();
+      await screen("empty", false);
+      for (const tab of ["Plan", "Reviews", "History", "Coach"]) {
+        await click(tab);
+        await screen("empty-" + tab.toLowerCase());
+      }
+      await text("Model coaching is off").waitFor();
+      const dream = "Publish a collection of field essays",
+        purpose = "Make time to write about the places we share.";
+      await click("Import");
+      await page.locator("input[type=file]").setInputFiles({
+        name: "old.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(
+          JSON.stringify({
+            reflections: [2024, 2025, 2026].map((year, i) => ({
+              id: "past" + year,
+              year,
+              period: "year_end",
+              mode: "quick",
+              completed: true,
+              responses: {
+                dreams: [dream, "Take the kids hiking every month"],
+                word_of_year: ["Listen", "Root", "Attention"][i],
+                commitment: purpose,
+                accomplishments: ["Spent six Sundays on the coastal trail"],
+              },
+            })),
+          }),
+        ),
+      });
+      await click("Import file");
+      await page.getByText(/conflicts merged/).waitFor();
+      await click("Today");
+      await click("Plan from my answers");
+      await screen("onboarding");
+      await click("Use this commitment");
+      assert.equal(
+        await page.locator("textarea[name=purpose]").inputValue(),
+        purpose,
+      );
+      await saved("Save purpose");
+      await page
+        .getByRole("button", { name: new RegExp(dream) })
+        .first()
+        .click();
+      assert.equal(await field("Aim").inputValue(), dream);
+      await page
+        .getByRole("combobox", { name: "Life area" })
+        .selectOption("craft");
+      await field("Why does this matter?").fill(
+        "Keep the stories of our coastline alive.",
+      );
+      await saved("Save aim");
+      await click("Add yearly goal");
+      const yr = "Finish the first manuscript";
+      await field("Yearly goal title").fill(yr);
+      await page
+        .locator("input[name=measure]")
+        .fill("Twelve essays ready for editing");
+      await saved("Save goal");
+      await click("Add quarterly goal");
+      const q = "Draft three coastal essays";
+      await field("Quarterly goal title").fill(q);
+      await page
+        .getByRole("combobox", { name: "Sessions per week" })
+        .selectOption("3");
+      await page.locator("input[name=measure]").fill("Three complete drafts");
+      await saved("Save goal");
+      await click("Today");
+      const start = Date.now();
+      const did = "Wrote the opening page about the lighthouse.";
+      await page
+        .getByRole("textbox", { name: "What did you do?" })
+        .pressSequentially(did, { delay: 85 });
+      await page.getByRole("checkbox", { name: q }).check();
+      await saved("Save review");
+      const elapsed = Date.now() - start;
+      assert.ok(elapsed < 120000);
+      await click("Reviews");
+      await page.getByText(/^1 day logged/).waitFor();
+      assert.equal(await page.getByText(/1 linked day/).count(), 2);
+      await text(did).waitFor();
+      await page
+        .locator("textarea[name=reflection]")
+        .fill("A quiet morning made the first page possible.");
+      const next = "Keep Tuesdays free until ten.";
+      await page.locator("textarea[name=next]").fill(next);
+      await saved("Save quarterly review");
+      await click("Year");
+      await text(next).waitFor();
+      await text(did).waitFor();
+      await page
+        .locator("textarea[name=reflection]")
+        .fill("My notes became a working draft.");
+      await page
+        .locator("textarea[name=next]")
+        .fill("Share the first draft with two local readers.");
+      await saved("Save yearly review");
+      await screen("year");
+      await click("Today");
+      for (const [i, line] of [
+        "Wrapped up client invoices.",
+        "Made dinner for six.",
+        "Walked the coast with the kids.",
+        "Took a train to see my parents.",
+        "Caught up on calls.",
+        "Read through the holiday post.",
+      ].entries()) {
+        await page.locator(".week button").nth(i).click();
+        await page
+          .getByRole("textbox", { name: "What did you do?" })
+          .fill(line);
+        await saved("Save review");
+      }
+      await page.reload({ waitUntil: "networkidle" });
+      assert.equal(
+        await page
+          .getByRole("textbox", { name: "What did you do?" })
+          .inputValue(),
+        did,
+      );
+      assert.ok(await page.getByRole("checkbox", { name: q }).isChecked());
+      await text("7 of 7 days logged").waitFor();
+      await screen("today");
+      await click("Plan");
+      await screen("plan");
+      await click("Reviews");
+      assert.equal(
+        await page.locator("textarea[name=next]").inputValue(),
+        next,
+      );
+      await screen("quarter");
+      await click("Coach");
+      await text("Where you drifted").waitFor();
+      await page.locator("summary").first().click();
+      await page
+        .locator("details[open]")
+        .getByText(/Wrapped up client invoices/)
+        .waitFor();
+      await page.locator("summary").first().click();
+      await page
+        .locator("textarea[name=proposal]")
+        .fill("Draft three coastal essays on Tuesday mornings");
+      await click("Check alignment");
+      await page.getByText(/^aligned ·/i).waitFor();
+      await screen("coach");
+      await saved("Accept");
+      await click("Today");
+      await saved("Mark done");
+      await click("History");
+      await screen("history");
+      await click("Checks");
+      await page.getByText(/Draft three coastal essays on Tuesday/).waitFor();
+      await click("Days");
+      await page.getByText(did).click();
+      assert.equal(
+        await page
+          .getByRole("textbox", { name: "What did you do?" })
+          .inputValue(),
+        did,
+      );
+      await page
+        .getByRole("textbox", { name: "What did you do?" })
+        .fill("Wrote and revised the first page.");
+      await saved("Update review");
+      await click("Today");
+      for (let i = 1; i <= 2; i++) {
+        await page.locator(".week button").nth(i).click();
+        await page.getByRole("checkbox", { name: q }).check();
+        await saved("Update review");
+      }
+      await click("Coach");
+      await saved("Dismiss");
+      await click("History");
+      await click("Actions");
+      await page.getByText(/dismissed/i).waitFor();
+      await click("Timeline");
+      await screen("timeline");
+      await page.locator(".entry").first().click();
+      await field("Dreams & Wishes").waitFor();
+      await screen("review", false);
+      await click("Insights");
+      await screen("insights");
+      await click("Search");
+      await screen("search");
+      await click("Import");
+      await screen("import");
+      await click("Print");
+      await screen("print", false);
+      await click("Sign out");
+      await button("Sign in").waitFor();
+      assert.deepEqual(errors, []);
+      console.log(
+        width +
+          "px v2 passed. Automated daily entry " +
+          elapsed +
+          " ms. No CSP errors, overflow, side stripes or long dashes.",
+      );
+    } catch (e) {
+      console.error(
+        width,
+        errors,
+        (await page.locator("body").innerText()).slice(0, 900),
+      );
+      throw e;
+    } finally {
+      await page.close();
+    }
+  }
+} finally {
+  await browser.close();
+}
