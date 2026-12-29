@@ -21,7 +21,10 @@ export async function verifyConflicts(
   const base = process.env.BASE_URL;
   const button = (p, name) => p.getByRole("button", { name, exact: true });
   const click = (p, name) => button(p, name).click();
-  const field = (p, name) => p.getByLabel(name, { exact: true });
+  const field = (p, name) =>
+    p
+      .getByLabel(name, { exact: true })
+      .and(p.locator("input, select, textarea"));
   const text = (p, name) => p.getByText(name, { exact: true });
   const save = async (p, action = "Save", result = "Saved") => {
     await click(p, action);
