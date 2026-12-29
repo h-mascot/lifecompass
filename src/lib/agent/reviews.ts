@@ -21,7 +21,7 @@ function fields(names: string[], schema: z.ZodType) {
     .meta({ minProperties: 1 });
 }
 
-function answerType(question: Question) {
+export function answerType(question: Question) {
   switch (question.type) {
     case "word":
       return z.string().regex(/^\S+$/);

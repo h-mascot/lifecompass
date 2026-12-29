@@ -1,0 +1,7 @@
+# Life Compass v2 · 29 December 2026
+
+1. Preserve the v1 journal, auth, import, evidence and editor. Capture the desktop and phone baseline on synthetic data. Keep a populated v1 compatibility fixture in the verification path.
+2. Add a user-keyed, revisioned planning record. Validate its small mutations and parent relationships on the server. Keep consent separate from restorable content. Derive suggested starts from the latest journal answers without writing to them. Include plan data in both export formats and restore JSON transactionally.
+3. Use one coaching module for the local evaluation CLI and authenticated product. Roll up credited days through parent goals, distinguish sparse logs from missed commitments and cite evidence for every action. Use one bounded, opt-in model pass for semantic interpretation, validated against the supplied evidence. Build a development-only loopback adapter in the lane directory.
+4. Make Today the daily entry point. Connect Plan, period reviews, Coach, decisions and History to the same records. Keep the annual journal one tap away. Design for a narrow phone, a quiet wide workspace, light and dark palettes, keyboard use and reduced motion.
+5. Verify tenant isolation per route, revision conflicts, import round trips, model failure and consent, populated migration replay and v1 read/write compatibility. Run the original and extended production checks, measure synthetic histories, inspect both widths, document evidence and stop local servers.

@@ -169,7 +169,7 @@ export default function Insights({
           <details key={t.term}>
             <summary>
               <strong>{t.term}</strong> · {examples.length} mentions ·{" "}
-              {unresolved ? year - 1 + "–" + year : t.years.join(", ")}
+              {unresolved ? year - 1 + " to " + year : t.years.join(", ")}
             </summary>
             {examples.map((s, i) => (
               <div key={i}>{source(s)}</div>
@@ -182,7 +182,7 @@ export default function Insights({
     );
   }
   function signed(n: number | null) {
-    return n === null ? "—" : (n > 0 ? "+" : "") + n;
+    return n === null ? "N/A" : (n > 0 ? "+" : "") + n;
   }
   return (
     <div className="report">
@@ -284,9 +284,7 @@ export default function Insights({
                 <tr>
                   <th>Area</th>
                   {series.map((s) => (
-                    <th key={s.year} style={{ color: s.color }}>
-                      {s.year}
-                    </th>
+                    <th key={s.year}>{s.year}</th>
                   ))}
                   <th>Δ vs {year - 1}</th>
                 </tr>
@@ -296,7 +294,7 @@ export default function Insights({
                   <tr key={a}>
                     <th>{a}</th>
                     {series.map((s) => (
-                      <td key={s.year}>{s.scores[i] ?? "—"}</td>
+                      <td key={s.year}>{s.scores[i] ?? "N/A"}</td>
                     ))}
                     <td>{signed(deltas[i])}</td>
                   </tr>
@@ -354,7 +352,7 @@ export default function Insights({
         }
         .report .source {
           background: transparent;
-          color: #155951;
+          color: var(--accent);
           border: 0;
           display: block;
           text-align: left;
@@ -371,21 +369,21 @@ export default function Insights({
         .report .source small {
           font: normal 0.78rem/1.5 system-ui;
           display: block;
-          color: #58685f;
+          color: var(--muted);
         }
         .report .word .source,
         .report .metric {
           font:
             italic 2.4rem Georgia,
             serif;
-          color: #a34321;
+          color: var(--rust);
         }
         .report h3 {
           margin: 1rem 0 0.25rem;
         }
         .report .pair,
         .report details {
-          border-top: 1px solid #d8ded7;
+          border-top: 1px solid var(--edge);
         }
         .report summary {
           cursor: pointer;
@@ -401,7 +399,7 @@ export default function Insights({
         .report td {
           padding: 0.35rem 0.2rem;
           text-align: right;
-          border-bottom: 1px solid #d8ded7;
+          border-bottom: 1px solid var(--edge);
         }
         .report th:first-child {
           text-align: left;

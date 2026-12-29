@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 
-const scope = z.enum([
+import { permissions } from "./permissions.mjs";
+const scope = z.enum(Object.keys(permissions));
+const legacy = new Set([
   "reviews:read",
   "reviews:write",
   "coaching:read",
@@ -14,7 +16,7 @@ const options = z.strictObject({
     .min(1)
     .max(80)
     .regex(/^[^\p{Cc}]+$/u),
-  scopes: z.array(scope).min(1).max(4),
+  scopes: z.array(scope).min(1).max(scope.options.length),
   days: z.int().min(1).max(365),
 });
 
@@ -22,17 +24,36 @@ const options = z.strictObject({
 export async function issueToken(db, user, input) {
   const { agent, scopes, days } = options.parse(input);
   const token = "lc_" + randomBytes(32).toString("hex");
-  const hash = createHash("sha256").update(token).digest("hex");
+  const extended = scopes.some((s) => !legacy.has(s));
+  const selected = [...new Set(scopes)];
+  if (selected.includes("assessment:submit") && selected.length !== 1)
+    throw new z.ZodError([
+      {
+        code: "custom",
+        path: ["scopes"],
+        message: "Issue an exclusive assessor token",
+      },
+    ]);
+  const hash = createHash("sha256")
+    .update(extended ? "v2:" + token : token)
+    .digest("hex");
   const { rows } = await db.query(
     `with issued as (
-       insert into agent_tokens(user_id, agent, token_hash, scopes, expires_at)
-       values ($1, $2, $3, $4, now() + make_interval(days => $5))
+       insert into agent_tokens(user_id, agent, token_hash, scopes, permissions, expires_at)
+       values ($1, $2, $3, $4, $6, now() + make_interval(days => $5))
        returning user_id, id, agent, expires_at
      ), logged as (
        insert into agent_activity(user_id, token_id, agent, tool, outcome)
        select user_id, id, agent, 'issue', 'ok' from issued
      ) select id, expires_at from issued`,
-    [user, agent, hash, [...new Set(scopes)], days],
+    [
+      user,
+      agent,
+      hash,
+      extended ? ["reviews:read"] : selected,
+      days,
+      extended ? selected : null,
+    ],
   );
   return { ...rows[0], token };
 }

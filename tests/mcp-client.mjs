@@ -22,11 +22,13 @@ export function session(user, action, body, origin = base) {
   });
 }
 
-export async function signup() {
-  const email = randomUUID() + "@example.test";
+export async function signup(
+  email = randomUUID() + "@example.test",
+  password = randomUUID(),
+) {
   const result = await session(null, "signup", {
     email,
-    password: randomUUID(),
+    password,
   });
   assert.equal(result.status, 200);
   return { email, cookie: result.headers.get("set-cookie").split(";")[0] };

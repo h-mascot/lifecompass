@@ -61,8 +61,9 @@ function matches(goal: Source, report: Source) {
   );
 }
 export function analyze(rows: Entry[], year: number) {
+  const wins = new Set<string>();
   const history = rows
-    .filter((r) => r.year <= year)
+    .filter((r) => r.is_current !== false && r.year <= year)
     .flatMap((entry) =>
       Object.entries(entry.answers).flatMap(([question, value]) =>
         lines(value).map((text) => ({
@@ -72,7 +73,15 @@ export function analyze(rows: Entry[], year: number) {
           words: terms(text),
         })),
       ),
-    );
+    )
+    .filter(({ entry, question, text }) => {
+      if (!reports.includes(question)) return true;
+      const key =
+        entry.year + ":" + text.normalize().toLowerCase().replace(/\s+/g, " ");
+      if (wins.has(key)) return false;
+      wins.add(key);
+      return true;
+    });
   const current = history.filter((s) => s.entry.year === year);
   const outcomes = current.filter((s) => reports.includes(s.question));
   const goals = history.filter(
@@ -123,7 +132,7 @@ export function analyze(rows: Entry[], year: number) {
   return { word, outcomes, evidence, count, rate, recurring };
 }
 export function ratings(rows: Entry[], year: number) {
-  const entries = rows.filter((e) => e.year === year);
+  const entries = rows.filter((e) => e.is_current !== false && e.year === year);
   return LIFE_AREAS.map((area) => {
     const scores = entries.flatMap((e) => {
       const value = (

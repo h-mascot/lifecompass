@@ -6,6 +6,10 @@ export BASE_URL=http://localhost:35198
 export APP_ORIGIN=$BASE_URL
 export DATABASE_URL=postgresql://compass@127.0.0.1:55498/postgres
 export RESEND_API_KEY='' MAIL_FROM='' NEXT_TELEMETRY_DISABLED=1
+# Never let a developer's configured coach receive test histories. The model
+# integration test owns a loopback fixture only for its consent checks.
+export COACH_BASE_URL=http://127.0.0.1:35197/v1 COACH_MODEL=synthetic-2026-12-29
+export COACH_API_KEY="$(openssl rand -hex 24)" COACH_TIMEOUT_MS=3000
 umask 077
 root=/tmp/lifecompass-pg14
 mkdir "$root"
@@ -41,6 +45,8 @@ chmod +x "$root/pg_dump"
 REAL_PG_DUMP="$(command -v pg_dump)" PATH="$root:$PATH" \
   DATABASE_URL="$DATABASE_URL?channel_binding=require&connect_timeout=5" \
   PGSERVICE=ignored PGCHANNELBINDING='' PGCONNECT_TIMEOUT='' scripts/backup-to-glacier.sh --dry-run
+COACH_ALLOWED_USERS=$(psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -f tests/model-users.sql)
+export COACH_ALLOWED_USERS
 npm run lint
 npm run build
 cat > "$root/mail.cjs" <<'JS'
@@ -61,6 +67,27 @@ for i in {1..60}; do
 done
 kill -0 "$server"
 node_modules/.bin/tsc --target es2022 --module commonjs --skipLibCheck --outDir "$root/unit" src/lib/insights.ts src/lib/auth.ts src/lib/import/index.ts
-NODE_PATH="$PWD/node_modules" INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs tests/import.mjs
+# Compile the byte-pinned v1 store against the same module paths as the original.
+node - "$root/unit/v1-database.js" <<'JS'
+const fs = require("node:fs"), ts = require("typescript");
+fs.writeFileSync(process.argv[2], ts.transpileModule(fs.readFileSync("tests/v1/database.ts.txt","utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+}).outputText);
+JS
+NODE_PATH="$PWD/node_modules" INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs tests/import.mjs tests/upgrade-v2.mjs tests/coach-v2.mjs tests/planning-v2.mjs
 node --test tests/mcp.mjs
+node --test tests/agent-storage.mjs
+env -u DATABASE_URL -u COACH_API_KEY node --test tests/agent-v2.mjs
+# A dump restores foreign keys in a different order. Verify cascades only
+# inside a new database in this check's disposable loopback cluster.
+restore_url=postgresql://compass@127.0.0.1:55498/check_restored
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE check_restored'
+pg_dump --format=custom --schema=public "$DATABASE_URL" > "$root/owner.dump"
+# PostgreSQL 14 includes CREATE SCHEMA public in a schema-selected dump.
+# The freshly created target already has it. Restore every object inside.
+pg_restore --list "$root/owner.dump" | sed '/ SCHEMA - public /d' > "$root/restore.list"
+pg_restore --exit-on-error --use-list="$root/restore.list" --dbname="$restore_url" "$root/owner.dump"
+psql "$restore_url" -X -v ON_ERROR_STOP=1 -f tests/agent-restore.sql
 node tests/browser.mjs
+node tests/browser-v2.mjs
+node tests/browser-agent.mjs
