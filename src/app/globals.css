@@ -277,6 +277,30 @@ form.row > select[name="period"] {
   display: block;
   font: italic 1.6rem Georgia;
 }
+.reflectionVersion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.reflectionVersion strong {
+  color: var(--accent);
+}
+.reflectionVersion .earlier {
+  color: var(--rust);
+}
+.searchHit .reflectionVersion {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.searchHit mark {
+  background: #ffecac;
+  color: #433506;
+  border-radius: 3px;
+}
 .bar {
   position: sticky;
   bottom: 8px;
@@ -285,6 +309,9 @@ form.row > select[name="period"] {
   background: var(--rail);
   box-shadow: 0 2px 18px #112a2522;
   justify-content: center;
+}
+#editing-version {
+  margin: 0 auto 0 6px;
 }
 .bar button {
   padding: 9px;

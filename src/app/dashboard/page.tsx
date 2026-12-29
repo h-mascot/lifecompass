@@ -13,7 +13,7 @@ import {
 } from "@/lib/journal";
 import { MODE_INFO, PERIOD_INFO } from "@/lib/types";
 import { QUESTIONS } from "@/lib/questions";
-import Editor from "@/components/Editor";
+import Editor, { ReflectionVersion } from "@/components/Editor";
 import Insights from "@/components/Insights";
 import AgentSettings from "@/components/AgentSettings";
 function highlight(value: string, q: string) {
@@ -174,6 +174,7 @@ export default function Dashboard() {
     tab === "Print" ? all.filter((r) => hasContent(r.answers)) : [];
   const previous = new Set(all.map((r) => r.upgraded_from));
   const rows = all.filter((r) => !previous.has(r.id));
+  const emptyInsights = tab === "Insights" && !rows.length;
   const entry = all.find((r) => r.id === id);
   const years = Array.from(new Set(all.map((r) => r.year))).reverse();
   const filters = (
@@ -250,7 +251,18 @@ export default function Dashboard() {
           </>
         )}
         {tab === "Today" && <h2 className="journalTitle">Yearly journal</h2>}
-        {(tab === "Timeline" || tab === "Today") && (
+        {emptyInsights && (
+          <>
+            <small>Yearly journal</small>
+            <h1>Insights</h1>
+            <h2>Begin with one reflection</h2>
+            <p>
+              Your answers will show up here as highlights, patterns and changes
+              in your ratings over time.
+            </p>
+          </>
+        )}
+        {(tab === "Timeline" || tab === "Today" || emptyInsights) && (
           <form
             className="row panel"
             onSubmit={(e) => {
@@ -331,6 +343,7 @@ export default function Dashboard() {
         {tab === "Write" && entry && (
           <Editor
             key={id}
+            earlier={previous.has(id)}
             {...{
               entry,
               rows,
@@ -345,10 +358,10 @@ export default function Dashboard() {
           />
         )}
         {tab === "Insights" &&
-          (rows.length ? (
-            <Insights rows={rows} open={open} />
+          (emptyInsights ? (
+            <button onClick={() => go("Import")}>Import journal</button>
           ) : (
-            <p>Write a reflection to see your annual report.</p>
+            <Insights rows={rows} open={open} />
           ))}
         {tab === "Search" && (
           <>
@@ -366,7 +379,13 @@ export default function Dashboard() {
                 );
                 try {
                   lock(true);
-                  results(await api("search?" + params));
+                  // An upgrade in another tab can change which version is current.
+                  const [matches, journal] = await Promise.all([
+                    api("search?" + params),
+                    api("journal"),
+                  ]);
+                  set({ ...journal, coaching_records: data.coaching_records });
+                  results(matches);
                   term(params.get("q")!);
                 } catch (err) {
                   say(String(err));
@@ -396,17 +415,29 @@ export default function Dashboard() {
                 </button>
               </section>
             )}
-            {hits?.map((a, i) => (
-              <button
-                key={i}
-                className="entry"
-                onClick={() => open(a.reflection_id, a.question_id)}
-              >
-                {all.find((r) => r.id === a.reflection_id)?.year} ·{" "}
-                {a.question_id}
-                <p>{highlight(display(a.value), q)}</p>
-              </button>
-            ))}
+            {hits?.map((a) => {
+              const match = all.find((r) => r.id === a.reflection_id);
+              if (!match) return null;
+              const question = QUESTIONS.find(
+                (item) => item.id === a.question_id,
+              );
+              return (
+                <button
+                  key={match.id + ":" + a.question_id}
+                  className="entry searchHit"
+                  onClick={() => open(match.id, a.question_id)}
+                >
+                  <ReflectionVersion
+                    entry={match}
+                    earlier={previous.has(match.id)}
+                  />
+                  <strong>
+                    {question?.title || a.question_id.replaceAll("_", " ")}
+                  </strong>
+                  <p>{highlight(display(a.value), q)}</p>
+                </button>
+              );
+            })}
           </>
         )}
         {tab === "Import" && (

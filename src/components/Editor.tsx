@@ -7,7 +7,33 @@ type Annotations = {
 };
 import { Entry, display, reflectionProgress } from "@/lib/journal";
 import { getQuestionsForMode } from "@/lib/questions";
-import { LIFE_AREAS, MONTHS, Question } from "@/lib/types";
+import {
+  LIFE_AREAS,
+  MODE_INFO,
+  MONTHS,
+  PERIOD_INFO,
+  Question,
+} from "@/lib/types";
+
+export function ReflectionVersion({
+  entry,
+  earlier,
+}: {
+  entry: Entry;
+  earlier: boolean;
+}) {
+  return (
+    <span className="reflectionVersion">
+      <span>
+        {entry.year} · {PERIOD_INFO[entry.period].name}
+      </span>
+      <strong className={earlier ? "earlier" : ""}>
+        {MODE_INFO[entry.mode].name} · {earlier ? "Earlier" : "Current"} version
+      </strong>
+    </span>
+  );
+}
+
 function Field({
   q,
   v,
@@ -123,6 +149,7 @@ function Field({
 }
 export default function Editor({
   entry,
+  earlier,
   rows,
   focus,
   submit,
@@ -133,6 +160,7 @@ export default function Editor({
   annotate,
 }: Annotations & {
   entry: Entry;
+  earlier: boolean;
   rows: Entry[];
   focus: string;
   submit: (action: string, body: object) => void;
@@ -174,7 +202,7 @@ export default function Editor({
         {reflectionProgress(entry.mode, { ...entry.answers, ...draft }).label}
       </small>
       <h1>
-        {entry.year} · {entry.mode}
+        {entry.year} · {MODE_INFO[entry.mode].name}
       </h1>
       <div className="segments">
         <button aria-pressed={!compare} onClick={() => toggle(false)}>
@@ -232,7 +260,7 @@ export default function Editor({
                 of {q.listCount} items
               </p>
             )}
-            <fieldset disabled={busy}>
+            <fieldset disabled={busy} aria-describedby="editing-version">
               <Field
                 {...{ q, entry, notes, annotate, compare }}
                 v={draft[q.id] ?? entry.answers[q.id]}
@@ -281,11 +309,15 @@ export default function Editor({
           </section>
         ))}
       <div className="bar row">
+        <div id="editing-version">
+          <ReflectionVersion entry={entry} earlier={earlier} />
+        </div>
         {["save", ...(entry.mode === "deep" ? [] : ["upgrade"]), "finish"].map(
           (action) => (
             <button
               key={action}
               disabled={busy}
+              aria-describedby="editing-version"
               className={action === "save" ? "primary" : ""}
               onClick={() =>
                 submit(action === "finish" ? "save" : action, {

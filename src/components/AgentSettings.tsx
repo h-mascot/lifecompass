@@ -149,7 +149,7 @@ export default function AgentSettings() {
                 and submit evidence, but cannot read your answers.
               </p>
               {Object.entries(permissions).map(([scope, label]) => (
-                <label className="row" key={scope} style={{ minHeight: 40 }}>
+                <label className="permission" key={scope}>
                   <input
                     type="checkbox"
                     name="scope"
@@ -169,7 +169,7 @@ export default function AgentSettings() {
                       }
                     }}
                   />
-                  {label}
+                  <span>{label}</span>
                 </label>
               ))}
             </fieldset>

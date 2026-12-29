@@ -114,6 +114,32 @@ try {
       assert.equal(await next.inputValue(), replacement);
       assert.equal(await reviewStatus.innerText(), "Review saved to history");
     }
+    async function findVersions() {
+      await click("Search");
+      await field("Year").selectOption("2025");
+      await page.getByPlaceholder("Search answers").fill("coastal trail");
+      await click("Find");
+      await page.locator(".entry").nth(1).waitFor();
+      assert.equal(await page.locator(".entry").count(), 2);
+    }
+    async function openVersion(version, answer) {
+      const hit = page.getByRole("button", {
+        name: new RegExp(
+          "2025 · Year-End Reflection.*" +
+            version +
+            ".*Biggest Accomplishments",
+        ),
+      });
+      await hit.click();
+      const identity = page.locator("#editing-version");
+      assert.match(
+        await identity.innerText(),
+        new RegExp("2025 · Year-End Reflection\\s*" + version),
+      );
+      const box = await identity.boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height);
+      assert.equal(await field("Biggest Accomplishments").inputValue(), answer);
+    }
     try {
       await page.goto(base + "/auth", { waitUntil: "networkidle" });
       await screen("auth", false);
@@ -124,6 +150,26 @@ try {
       await button("Start reflection").waitFor();
       await screen("empty", false);
       await checkPeriods();
+      await click("Insights");
+      await screen("empty-insights");
+      await button("Start reflection").waitFor();
+      await checkPeriods();
+      await click("Import journal");
+      await field("Journal file").waitFor();
+      await click("Settings");
+      const scope = field("Read assessments and agent performance");
+      const offset = await scope.evaluate((box) => {
+        const line = box
+          .closest("label")
+          .querySelector("span")
+          .getBoundingClientRect();
+        const check = box.getBoundingClientRect();
+        return Math.abs(line.y - check.y);
+      });
+      assert.ok(offset < 8, "Permission box stays beside its first line");
+      await text("Read assessments and agent performance").click();
+      assert.ok(await scope.isChecked());
+      await scope.uncheck();
       await click("Print");
       assert.equal(await button("Print / Save PDF").count(), 0);
       await screen("empty-print");
@@ -413,6 +459,23 @@ try {
       await screen("import");
       await click("Print");
       await screen("print", false);
+      await click("Timeline");
+      await imported.click();
+      await click("Upgrade to ok");
+      await button("Upgrade to deep").waitFor();
+      const original = "Spent six Sundays on the coastal trail";
+      const updated = original + " with Maya";
+      await findVersions();
+      await screen("versions");
+      await openVersion("Quick · Earlier version", original);
+      await field("Biggest Accomplishments").fill(updated);
+      await click("Save");
+      await text("Saved").waitFor();
+      await page.reload({ waitUntil: "networkidle" });
+      await findVersions();
+      await openVersion("Just Ok · Current version", original);
+      await findVersions();
+      await openVersion("Quick · Earlier version", updated);
       await click("Sign out");
       await button("Sign in").waitFor();
       assert.deepEqual(errors, []);
