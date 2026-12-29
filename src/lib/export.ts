@@ -2,7 +2,11 @@ import type { Plan } from "./plan";
 import { entries, display, Journal } from "./journal";
 import { QUESTIONS } from "./questions";
 import { PERIOD_INFO } from "./types";
-export function markdown(data: Journal, plan?: Plan) {
+import type { CoachingRecord } from "./agent/coaching";
+export function markdown(
+  data: Journal & { coaching_records?: CoachingRecord[] },
+  plan?: Plan,
+) {
   return [
     "# Life Compass",
     ...entries(data).map((r) =>
@@ -71,5 +75,13 @@ export function markdown(data: Journal, plan?: Plan) {
       : []),
     "## Achievements",
     ...data.achievements.map((a) => a.type),
+    ...(data.coaching_records?.length
+      ? [
+          "## Coaching records",
+          ...data.coaching_records.map(({ title, body, ...metadata }) =>
+            [`### ${title}`, body, display(metadata)].join("\n\n"),
+          ),
+        ]
+      : []),
   ].join("\n\n");
 }

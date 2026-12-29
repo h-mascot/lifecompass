@@ -145,7 +145,7 @@ and ($3::int is null or year=$3) and ($4::text is null or period=$4) and ($5::te
   }
   async function write(
     action: string,
-    b: {
+    b: Partial<{
       id: string;
       year: number;
       period: string;
@@ -153,8 +153,9 @@ and ($3::int is null or year=$3) and ($4::text is null or period=$4) and ($5::te
       question_id: string;
       value: unknown;
       completed: boolean;
-      answers?: Record<string, unknown>;
-    },
+      answers: Record<string, unknown>;
+    }>,
+    overwrite = true,
   ) {
     if (action === "reflections" && !b.id) {
       return (
@@ -216,13 +217,20 @@ select $1,year,period,period_label,$3,started_at,id from reflections where user_
         ? { [b.question_id]: b.value }
         : b.answers || {};
       for (const [key, value] of Object.entries(answers)) {
-        await query(
+        const written = await query(
           `insert into responses(user_id,reflection_id,question_id,value) values($1,$2,$3,$4)
-on conflict(user_id,reflection_id,question_id) do update set value=excluded.value,updated_at=now()`,
+on conflict(user_id,reflection_id,question_id) do update set value=excluded.value,updated_at=now()
+where $5::boolean or responses.value=excluded.value`,
           b.id,
           key,
           JSON.stringify(value),
+          overwrite,
         );
+        if (!written.rowCount)
+          throw new Failure(
+            409,
+            "Different answer exists. Set overwrite to true to replace it.",
+          );
       }
     }
     const questions = getQuestionsForMode(

@@ -12,6 +12,7 @@ const paths: Record<string, string> = {
   Search: "M18 10.5a7.5 7.5 0 11-15 0 7.5 7.5 0 0115 0ZM16 16l5 5",
   Import: "M12 15V3M7 10l5 5 5-5M4 15v5h16v-5",
   Print: "M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6z",
+  Settings: "M2 6h4m4 0h12M2 18h12m4 0h4M8 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4M16 16a2 2 0 1 0 0 4 2 2 0 1 0 0-4",
   "Sign out": "M10 4H4v16h6M9 12h12m-5-5 5 5-5 5",
   Moon: "M20.5 14A8.8 8.8 0 0110 3.5 8.8 8.8 0 1020.5 14z",
   Sun: "M17 12a5 5 0 11-10 0 5 5 0 1110 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5M18.5 18.5L20 20M20 4l-1.5 1.5M5.5 18.5L4 20",
@@ -124,7 +125,7 @@ export function Frame({
         </nav>
         <nav aria-label="Yearly journal" className="journalTabs">
           <small>Yearly journal</small>
-          {["Timeline", "Insights", "Search", "Import", "Print"].map(link)}
+          {["Timeline", "Insights", "Search", "Import", "Print", "Settings"].map(link)}
         </nav>
         <div className="signout">{link("Sign out")}</div>
       </aside>

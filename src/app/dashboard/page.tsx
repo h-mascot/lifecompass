@@ -6,6 +6,7 @@ import { MODE_INFO, PERIOD_INFO } from "@/lib/types";
 import { QUESTIONS } from "@/lib/questions";
 import Editor from "@/components/Editor";
 import Insights from "@/components/Insights";
+import AgentSettings from "@/components/AgentSettings";
 function highlight(value: string, q: string) {
   const terms = q.match(/[\p{L}\p{N}]+/gu);
   return terms
@@ -166,6 +167,7 @@ export default function Dashboard() {
           />
         </div>
       )}
+      {tab === "Settings" && <AgentSettings />}
       {tab === "Timeline" && (
         <>
           <small>

@@ -9,7 +9,7 @@ import { Client } from "pg";
 // These are the v1 files at 8703902. This also works in a source archive
 // without git. If the journal implementation changes, freeze a v1 copy here.
 const legacy = {
-  "src/lib/database.ts":
+  "tests/v1/database.ts.txt":
     "f01a2da55559a0d235fcf803f32667776b7c645d58fc74ca7be08e9cce01522e",
   "db/migrations/001_journal.sql":
     "7bfb7ef8d4b8a4a87eacfe5a092300b710c1e2be744e571f79726ef4260b70da",
@@ -19,7 +19,7 @@ const legacy = {
     "f8bef770169199263538da85ae9497d119ad1480315a308e809c1900d02d3504",
 };
 const { journal } = createRequire(import.meta.url)(
-  dirname(process.env.INSIGHTS_MODULE) + "/database",
+  dirname(process.env.INSIGHTS_MODULE) + "/v1-database",
 );
 
 test("v1 journals survive both migration passes and still read, search, write and upgrade", async (t) => {

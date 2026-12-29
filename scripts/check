@@ -65,6 +65,14 @@ for i in {1..60}; do
 done
 kill -0 "$server"
 node_modules/.bin/tsc --target es2022 --module commonjs --skipLibCheck --outDir "$root/unit" src/lib/insights.ts src/lib/auth.ts src/lib/import/index.ts
+# Compile the byte-pinned v1 store against the same module paths as the original.
+node - "$root/unit/v1-database.js" <<'JS'
+const fs = require("node:fs"), ts = require("typescript");
+fs.writeFileSync(process.argv[2], ts.transpileModule(fs.readFileSync("tests/v1/database.ts.txt","utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+}).outputText);
+JS
 NODE_PATH="$PWD/node_modules" INSIGHTS_MODULE="$root/unit/insights.js" node --test tests/insights.mjs tests/data.mjs tests/import.mjs tests/upgrade-v2.mjs tests/coach-v2.mjs tests/planning-v2.mjs
+node --test tests/mcp.mjs
 node tests/browser.mjs
 node tests/browser-v2.mjs
