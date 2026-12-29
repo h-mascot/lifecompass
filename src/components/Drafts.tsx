@@ -66,14 +66,12 @@ function equal(a: unknown, b: unknown): boolean {
     Array.isArray(a) !== Array.isArray(b)
   )
     return false;
-  const fields = Object.keys(a);
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const fields = Object.keys(left);
   return (
     fields.length === Object.keys(b).length &&
-    fields.every(
-      (k) =>
-        Object.hasOwn(b, k) &&
-        equal(a[k as keyof typeof a], b[k as keyof typeof b]),
-    )
+    fields.every((k) => Object.hasOwn(b, k) && equal(left[k], right[k]))
   );
 }
 
@@ -99,7 +97,10 @@ export function useDraft<T extends Record<string, unknown>>(
   }, [dirty, key, register]);
 
   function edit(fields: Partial<T>) {
-    set({ key, edits: { ...changes, ...fields }, confirmed: false });
+    const edits = { ...changes, ...fields };
+    for (const field in fields)
+      if (equal(fields[field], saved[field])) delete edits[field];
+    set({ key, edits, confirmed: false });
   }
   // Call only after the write and authoritative readback both succeed.
   function commit() {

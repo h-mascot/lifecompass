@@ -157,10 +157,12 @@ export default function Coach({
                   placeholder="Take on a new client on Thursday evenings..."
                 />
               </label>
-              <DraftStatus draft={form} />
-              <button disabled={busy || !input.trim()} className="primary">
-                Check alignment <Icon name="Arrow" />
-              </button>
+              <div className="row">
+                <button disabled={busy || !input.trim()} className="primary">
+                  Check alignment <Icon name="Arrow" />
+                </button>
+                <DraftStatus draft={form} />
+              </div>
             </form>
             {latest && (
               <div className="rule">

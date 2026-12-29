@@ -1,7 +1,7 @@
 # Life Compass agent interface (shared contract for the MCP and v2 lanes)
 
 Endpoint: POST /api/mcp, MCP Streamable HTTP, stateless JSON-RPC. `Authorization: Bearer <token>`.
-Migration: db/migrations/010_agent_access.sql (v2 uses 004-009).
+Apply the SQL files in `db/migrations` in order through 014.
 Tools in the first release: list_questions, list_reviews, get_review, create_review, save_answers, search_answers, export_journal, append_coaching_record, list_coaching_records.
 Coaching record: {id, kind: "commitment"|"session_note"|"follow_up"|"proposed_plan", occurred_on: "YYYY-MM-DD", due_on?: "YYYY-MM-DD", title, body, source: "where it came from", relates_to?: [record ids], external_id?: "caller idempotency key"}. The server sets author (the token's agent name) and created_at.
 Scopes: reviews:read, reviews:write, coaching:read, coaching:append.
@@ -68,16 +68,19 @@ The examples below are `tools/call` params. Replace sample IDs with IDs returned
 
 - `Question` includes string `id`, `title`, `prompt`, a `past` or `future` section, `type`, `modes` and optional `listCount`, `quote` and `placeholder`. Use IDs returned for the review’s mode. Text and textarea answers are strings, a word is a single non-whitespace string, and lists contain one through `listCount` strings. Calendar and rating objects accept nonempty subsets of the keys below.
 - `Review.id` is the `review_id` argument. Imported IDs may be non-UUID strings. Reviews include `year`, `period`, `period_label`, `mode`, `progress`, `completed`, `upgraded_from`, `started_at`, `completed_at`, `created_at` and `updated_at`. Labels, predecessor IDs and some dates may be null. Timestamps are ISO strings. Journal rows can include imported metadata.
+- Each owner, year and period has one current version. Use the server’s `is_current` flag. Search and list results include historical matches with a `version_number` within that period. Use the ID for writes. The newest reflection without a successor wins, with ties resolved by depth, start time and ID. Editing a historical answer keeps it historical.
+- A review’s `successor_id` points to its next mode if one exists. Retrying `upgrade_review` returns that ID with `reused: true`, including after a further upgrade. Imported duplicate branches remain accessible. In that case the newest direct successor opens. Insights counts a repeated accomplishment once per year, ignoring case and whitespace differences.
 - A save changes only the named questions and replaces a whole value, including a list or object. Identical values are accepted. If any previous value differs, the entire save rolls back unless `overwrite` is explicitly true. Check the existing review before choosing to replace an answer. There is no delete tool.
-- `Match` has `reflection_id`, `question_id`, `value`, `year`, `period` and `mode`. A journal `Response` has `id`, `reflection_id`, `question_id`, `value`, `created_at` and `updated_at`. An `Achievement` has `id`, `type` and `unlocked_at`.
+- `Match` has `reflection_id`, `question_id`, `value`, `year`, `period` `mode`, `is_current` and `version_number`. A journal `Response` has `id`, `reflection_id`, `question_id`, `value`, `created_at` and `updated_at`. An `Achievement` has `id`, `type` and `unlocked_at`.
 - A `CoachingRecord` has the fields in the shared contract plus server-generated UUID `id`, string `author` and timestamp `created_at`. Dates are calendar dates from year 0001. Related IDs must be distinct records belonging to this owner. Each distinct owner, agent name and `external_id` identifies one immutable record, even across concurrent calls or token rotation. A retry returns the original record or the same restricted receipt. Omitting `external_id` creates a new record each time. Coaching never updates a review.
 - When an agent replaces an answer, even with an empty string, the same transaction records the previous value before the change. If recording fails, the entire save fails. First saves, unchanged values and edits made by the owner do not create history.
 - The signed-in owner’s JSON download includes `answer_history` with `reflection_id`, `question_id`, `previous_value`, `token_id` (the public ID) and `replaced_at` (ISO timestamp). Markdown lists the same entries under “Answers replaced by agents”. Deleting the review or account removes its history. Revoking a token preserves it.
-- The MCP export omits answer history and account profiles. It includes `coaching_records` only with `coaching:read`. The signed-in user’s JSON and Markdown downloads include coaching. The journal importer ignores coaching and answer history, so a re-import cannot edit or forge either. Use database backups for full recovery.
+- Owner exports also include `value_history` for replaced purposes, aims, goals, days, period reviews, decisions, checked proposals and rating contexts. Each entry includes `kind`, `item_key`, `previous_value`, `token_id` and `replaced_at`. Agent imports follow the same rule. This history stays until account deletion.
+- The MCP export omits both replacement histories and account profiles. It includes `coaching_records` only with `coaching:read`. The signed-in user’s JSON and Markdown downloads include coaching. The journal importer ignores coaching and replacement histories, so a re-import cannot edit or forge either. Use database backups for full recovery.
 
 ## Planning and review tools
 
-Apply all migrations, including 010 (access), 011 (extended grants and reviews) and 012 (owner replacement history). Existing grants retain their original permissions. The server advertises 32 tools. Each call checks all listed scopes. The Settings screen and operator CLI accept the same names.
+Apply all migrations, including 010 (access), 011 (extended grants and reviews), 012 (answer history), 013 (plan and context history) and 014 (reflection versions). Existing grants retain their original permissions. The server advertises 32 tools. Each call checks all listed scopes. The Settings screen and operator CLI accept the same names.
 
 | Operation | Scopes | Result or behavior |
 |---|---|---|
@@ -90,7 +93,7 @@ Apply all migrations, including 010 (access), 011 (extended grants and reviews) 
 | `check_drift` | `drift:read` plus evidence reads | Current discrepancies and citations. Includes advice with `recommendations:read` |
 | `get_recommendations` | `recommendations:read` plus evidence reads | Questions and concrete next steps |
 | `save_recommendation` | `recommendations:write` | Saves a decision keyed by next step. Use accepted, dismissed or done |
-| `finish_review`, `upgrade_review` | `reviews:write` | Finish the original or create a successor at the next depth |
+| `finish_review`, `upgrade_review` | `reviews:write` | Finish the original or open or create its next version |
 | `get_insights` | `reviews:read` | Yearly area ratings, evidence and recurring themes |
 | `import_journal` | `journal:import` and `reviews:write` | Merge a single owner's archive string. A compass block also requires all five planning, daily, period, alignment and recommendation write permissions |
 | `get_rating_context` | `context:read` | Filter by year and optionally question and area |
@@ -126,7 +129,7 @@ For a counts-only import, inject `APP_ORIGIN` and `LIFE_COMPASS_TOKEN` from the 
 node scripts/import-rating-context.mjs --year 2026 < private-input.json
 ```
 
-The default question is `life_areas_past`. Use `--question` to select a rating question, `--overwrite` to replace existing notes and `--review` to select an exact review for list extras when a year has multiple current versions. Without an ID, extras require one current year-end review. The whole operation is atomic. Extra items are trimmed and deduplicated against that list. Output contains inserted, updated, skipped and appended counts or an error count on failure. The MCP request limit of 16 KiB includes the envelope. Split a large map into smaller calls and avoid splitting a single field.
+The default question is `life_areas_past`. Use `--question` to select a rating question, `--overwrite` to replace existing notes and `--review` to select an exact review for list extras, including an earlier version. Without an ID, extras require one current year-end review. The whole operation is atomic. Extra items are trimmed and deduplicated against that list. Output contains inserted, updated, skipped and appended counts or an error count on failure. The MCP request limit of 16 KiB includes the envelope. Split a large map into smaller calls and avoid splitting a single field.
 
 ## Independent assessments
 

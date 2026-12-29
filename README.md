@@ -14,7 +14,7 @@ Have the trusted HTTPS proxy overwrite X-Real-IP with the canonical client IP an
 
 Configure RESEND_API_KEY and MAIL_FROM for magic links to existing accounts. Without them use passwords. A link requires confirmation and expires after 15 minutes. Journal profile email is archival metadata, separate from login identity.
 
-Export JSON before importing. Use one owner's data at a time. Import parses literal SQL records without executing SQL. Matching reflection IDs, answers by reflection and prompt, achievement types and profile fields are updated in one transaction. Other entries remain. Earlier upgrade versions stay available in the timeline and export. Annual evidence uses only the latest versions. Keyword matches are a reading aid and do not prove completion.
+Export JSON before importing. Use one owner's data at a time. Import parses literal SQL records without executing SQL. Matching reflection IDs, answers by reflection and prompt, achievement types and profile fields are updated in one transaction. Other entries remain. Earlier upgrade versions stay available in the timeline and export. Each year and period has one current reflection. Opening an existing upgrade keeps its own answers. Earlier versions stay editable and their edits do not promote them. Annual evidence uses only current versions and counts repeated wins once. Keyword matches are a reading aid and do not prove completion.
 
 ## Planning and coaching
 
@@ -28,7 +28,7 @@ For synthetic evaluation run `node scripts/coach-eval.mjs tests/fixtures/coach.j
 
 ## Agent access and independent reviews
 
-Apply all migrations in order, including 010, 011 and 012. Sign in and use Settings to grant permissions to one agent at a time. Enable only approved evidence sources. Open a Timeline reflection in Agent mode for comparisons or Reviews → Year for the agent performance overview. The [connection guide](docs/agent-access.md) covers the 32 MCP tools, the counts-only context importer, longer lists and the separate assessor role. See [llms.txt](llms.txt) for scheduling and [the verification skill](skills/verify/SKILL.md) for API testing.
+Apply all migrations in order, through 014. Sign in and use Settings to grant permissions to one agent at a time. Enable only approved evidence sources. Open a Timeline reflection in Agent mode for comparisons or Reviews → Year for the agent performance overview. The [connection guide](docs/agent-access.md) covers the 32 MCP tools, the counts-only context importer, longer lists and the separate assessor role. See [llms.txt](llms.txt) for scheduling and [the verification skill](skills/verify/SKILL.md) for API testing.
 
 ## Nightly backup
 

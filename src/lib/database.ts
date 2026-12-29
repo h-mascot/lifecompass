@@ -65,7 +65,7 @@ const keys = {
 const order = {
   profiles: "user_id",
   reflections:
-    "year,case period when 'q1' then 1 when 'mid_year' then 2 else 3 end,started_at,id",
+    "year,case period when 'q1' then 1 when 'mid_year' then 2 else 3 end,is_current,version_number",
   responses: "reflection_id,question_id",
   achievements: "type",
 };
@@ -159,7 +159,7 @@ on conflict (user_id${keys[table].map((k) => "," + k).join("")}) do update set $
   async function search(params: URLSearchParams) {
     return (
       await query(
-        `select reflection_id,question_id,value,year,period,mode,is_current,version_number from responses a join reflection_versions r on r.user_id=a.user_id and r.id=a.reflection_id
+        `select reflection_id,question_id,value,year,period,mode,is_current,version_number::int from responses a join reflection_versions r on r.user_id=a.user_id and r.id=a.reflection_id
 where a.user_id=$1 and r.user_id=$1 and search_vector @@ plainto_tsquery('simple',$2)
 and ($3::int is null or year=$3) and ($4::text is null or period=$4) and ($5::text is null or mode=$5) order by year desc,period,is_current desc,version_number desc,question_id`,
         params.get("q"),

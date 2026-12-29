@@ -70,7 +70,10 @@ export async function verifyDrafts(page, width) {
       .locator(".entry")
       .click();
   };
-  const evidence = field("Evidence for Written goals in 2026");
+  const evidence = page.getByRole("textbox", {
+    name: "Evidence for Written goals in 2026",
+    exact: true,
+  });
   const mandate = field("Next mandate");
   await reload();
   await openMira();
@@ -196,7 +199,10 @@ export async function verifyDrafts(page, width) {
       changed: "Write a third essay",
       save: "Check alignment",
       reset: async () => {
-        await text("Write a third essay").waitFor();
+        await page
+          .locator(".rule strong")
+          .filter({ hasText: "Write a third essay" })
+          .waitFor();
       },
     },
     {
@@ -209,7 +215,10 @@ export async function verifyDrafts(page, width) {
       reset: async () => {
         await field("New token").waitFor();
         await click("Done");
-        await text("Synthetic reader").waitFor();
+        await page
+          .locator(".entry")
+          .getByText("Synthetic reader", { exact: true })
+          .waitFor();
       },
     },
   ];
@@ -237,6 +246,14 @@ export async function verifyDrafts(page, width) {
     else if (c.reset) await c.reset();
     else await status(c.success).waitFor();
     assert.equal(await pending.count(), 0, c.label);
+    if (c.success) {
+      await c.input.fill("After the save");
+      await pending.waitFor();
+      assert.equal(await status(c.success).count(), 0, c.label);
+      await c.input.fill(c.changed);
+      assert.equal(await pending.count(), 0);
+      assert.equal(await status(c.success).count(), 0);
+    }
     await reload();
     await c.open();
     const persisted = c.reset ? "" : c.changed;
@@ -266,7 +283,10 @@ export async function verifyDrafts(page, width) {
   await mandate.fill("Stop preparing the Friday brief.");
   await click("Settings");
   await click("Enable Achievements");
-  const other = field("Evidence for Achievements in 2026");
+  const other = page.getByRole("textbox", {
+    name: "Evidence for Achievements in 2026",
+    exact: true,
+  });
   await other.fill("Finished my draft.");
   await evidence.fill("Publish five essays.");
   await other.locator("xpath=ancestor::form").getByRole("button").click();
@@ -313,6 +333,12 @@ export async function verifyDrafts(page, width) {
       .count(),
     2,
   );
+  const timeline = page.locator(".year").filter({ has: text("2026") });
+  assert.equal(
+    await timeline.getByText("Current version", { exact: true }).count(),
+    1,
+  );
+  assert.equal(await timeline.getByText(/Earlier version/).count(), 1);
   await record("upgrade-timeline");
   await click("Search");
   await page.getByPlaceholder("Search answers").fill("Attention");

@@ -185,10 +185,12 @@ export default function AgentSettings() {
               ))}
             </fieldset>
           </div>
-          <button className="primary" disabled={busy}>
-            Create token
-          </button>
-          <DraftStatus draft={draft} />
+          <div className="row">
+            <button className="primary" disabled={busy}>
+              Create token
+            </button>
+            <DraftStatus draft={draft} />
+          </div>
         </form>
       )}
       <p role="status" className="status">

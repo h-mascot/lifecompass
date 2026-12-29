@@ -329,14 +329,23 @@ function Workspace() {
                             <strong>
                               {r.period_label || PERIOD_INFO[r.period].name}
                             </strong>{" "}
-                            · {r.mode}
+                            · {MODE_INFO[r.mode].name}
                           </span>
                           <span className="muted">
-                            {!r.is_current
-                              ? "Earlier version · " + r.version_number
-                              : r.completed
-                                ? "Complete"
-                                : reflectionProgress(r.mode, r.answers).label}
+                            {r.is_current ? (
+                              <>
+                                <strong>Current version</strong>
+                                {" · "}
+                                <span>
+                                  {r.completed
+                                    ? "Complete"
+                                    : reflectionProgress(r.mode, r.answers)
+                                        .label}
+                                </span>
+                              </>
+                            ) : (
+                              "Earlier version · " + r.version_number
+                            )}
                           </span>
                         </span>
                         <em>{display(r.answers.word_of_year)}</em>
