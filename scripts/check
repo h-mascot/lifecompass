@@ -80,7 +80,11 @@ env -u DATABASE_URL -u COACH_API_KEY node --test tests/agent-v2.mjs
 # inside a new database in this check's disposable loopback cluster.
 restore_url=postgresql://compass@127.0.0.1:55498/check_restored
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE check_restored'
-pg_dump --format=custom --schema=public "$DATABASE_URL" | pg_restore --exit-on-error --dbname="$restore_url"
+pg_dump --format=custom --schema=public "$DATABASE_URL" > "$root/owner.dump"
+# PostgreSQL 14 includes CREATE SCHEMA public in a schema-selected dump.
+# The freshly created target already has it. Restore every object inside.
+pg_restore --list "$root/owner.dump" | sed '/ SCHEMA public /d' > "$root/restore.list"
+pg_restore --exit-on-error --use-list="$root/restore.list" --dbname="$restore_url" "$root/owner.dump"
 psql "$restore_url" -X -v ON_ERROR_STOP=1 -f tests/agent-restore.sql
 node tests/browser.mjs
 node tests/browser-v2.mjs
