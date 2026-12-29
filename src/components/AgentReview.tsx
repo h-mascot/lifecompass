@@ -51,7 +51,11 @@ export function ReviewProvider({
       await refresh();
       return true;
     } catch (e) {
-      if (e instanceof EditConflict) await reload();
+      if (
+        e instanceof EditConflict &&
+        (path === "agent-review" || path === "review-evidence")
+      )
+        await reload();
       else say((e as Error).message);
       return false;
     } finally {
@@ -73,7 +77,7 @@ export function ReviewProvider({
 }
 
 export function SourceSettings() {
-  const { data, busy, change } = useReview();
+  const { data, busy } = useReview();
   const [year, setYear] = useState(new Date().getFullYear());
   const { mayLeave } = useDrafts();
   return (
@@ -99,23 +103,12 @@ export function SourceSettings() {
         />
       </label>
       {data.sources.map(({ source, enabled }) => (
-        <div key={source} className="rule">
-          <div className="between">
-            <strong>{sources[source]}</strong>
-            <button
-              aria-label={(enabled ? "Disable " : "Enable ") + sources[source]}
-              aria-pressed={enabled}
-              disabled={busy}
-              onClick={async () => {
-                if (enabled && !mayLeave("evidence:" + source + ":")) return;
-                await change("review-sources", { source, enabled: !enabled });
-              }}
-            >
-              {enabled ? "Enabled" : "Off"}
-            </button>
-          </div>
-          {enabled && <EvidenceForm key={year} year={year} source={source} />}
-        </div>
+        <EvidenceForm
+          key={source}
+          year={year}
+          source={source}
+          enabled={enabled}
+        />
       ))}
     </section>
   );
@@ -124,11 +117,14 @@ export function SourceSettings() {
 function EvidenceForm({
   year,
   source,
+  enabled,
 }: {
   year: number;
   source: keyof typeof sources;
+  enabled: boolean;
 }) {
   const { data, busy, change } = useReview();
+  const { mayLeave } = useDrafts();
   const current = data.evidence.find(
     (x) => x.source === source && x.year === year,
   );
@@ -136,57 +132,93 @@ function EvidenceForm({
     excerpt: current?.excerpt ?? "",
   });
   return (
-    <form
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (form.conflicts.length) return;
-        if (
-          await change("review-evidence", {
-            year,
-            source,
-            ...form.values,
-            expected: current?.excerpt ?? "",
-          })
-        )
-          form.commit();
-      }}
-    >
-      <DraftConflicts
-        draft={form}
-        label={() => sources[source] + " · " + year}
-        busy={busy}
-      />
-      <label>
-        Evidence for {sources[source]} in {year}
-        <textarea
-          name="excerpt"
-          aria-label={"Evidence for " + sources[source] + " in " + year}
-          required
-          maxLength={2000}
-          rows={3}
-          disabled={busy}
-          value={form.values.excerpt}
-          onChange={(e) => form.edit({ excerpt: e.target.value })}
-          placeholder="A dated outcome or goal. Exclude customer information."
-        />
-      </label>
-      <p className="muted">
-        Only enabled excerpts from this year reach the built-in assessor when
-        you ask. Leave out private identifiers and your self-assessment.
-      </p>
-      <div className="row">
+    <div className="rule">
+      <div className="between">
+        <strong>{sources[source]}</strong>
         <button
-          disabled={busy || !!form.conflicts.length || year < 1 || year > 9999}
+          aria-label={(enabled ? "Disable " : "Enable ") + sources[source]}
+          aria-pressed={enabled}
+          disabled={busy}
+          onClick={async () => {
+            if (enabled && !mayLeave("evidence:" + source + ":")) return;
+            if (
+              (await change("review-sources", { source, enabled: !enabled })) &&
+              enabled
+            )
+              form.discard();
+          }}
         >
-          Save evidence
+          {enabled ? "Enabled" : "Off"}
         </button>
-        <DraftStatus
-          draft={form}
-          exists={!!current}
-          success={sources[source] + " evidence saved for " + year}
-        />
       </div>
-    </form>
+      {(enabled || form.dirty) && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!enabled || form.conflicts.length) return;
+            if (
+              await change("review-evidence", {
+                year,
+                source,
+                ...form.values,
+                expected: current?.excerpt ?? "",
+              })
+            )
+              form.commit();
+          }}
+        >
+          {enabled ? (
+            <DraftConflicts
+              draft={form}
+              label={() => sources[source] + " · " + year}
+              busy={busy}
+            />
+          ) : (
+            <p role="alert">
+              This source was turned off elsewhere. Enable it to compare and
+              save your draft.
+            </p>
+          )}
+          <label>
+            Evidence for {sources[source]} in {year}
+            <textarea
+              name="excerpt"
+              aria-label={"Evidence for " + sources[source] + " in " + year}
+              required
+              maxLength={2000}
+              rows={3}
+              disabled={busy}
+              value={form.values.excerpt}
+              onChange={(e) => form.edit({ excerpt: e.target.value })}
+              placeholder="A dated outcome or goal. Exclude customer information."
+            />
+          </label>
+          <p className="muted">
+            Only enabled excerpts from this year reach the built-in assessor
+            when you ask. Leave out private identifiers and your
+            self-assessment.
+          </p>
+          <div className="row">
+            <button
+              disabled={
+                !enabled ||
+                busy ||
+                !!form.conflicts.length ||
+                year < 1 ||
+                year > 9999
+              }
+            >
+              Save evidence
+            </button>
+            <DraftStatus
+              draft={form}
+              exists={!!current}
+              success={sources[source] + " evidence saved for " + year}
+            />
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
 

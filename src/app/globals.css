@@ -431,4 +431,15 @@ fieldset {
 }
 .draftConflict .grid {
   margin-top: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 12px;
+}
+.draftConflict .grid > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.draftConflict button {
+  margin-top: auto;
+  scroll-margin-bottom: 10rem;
 }

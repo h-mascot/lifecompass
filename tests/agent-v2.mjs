@@ -786,6 +786,25 @@ test("owner starts resume the populated period even across modes, blank imports 
     ),
     ["Spring walk"],
   );
+  // A later blank imported sibling cannot redirect a repeated upgrade.
+  const next = await ownerRequest(owner, "upgrade", { id: a.id, mode: "ok" });
+  await ownerRequest(owner, "import", {
+    reflections: [
+      {
+        ...period,
+        id: "empty-upgrade",
+        mode: "ok",
+        upgraded_from: a.id,
+        created_at: "2099-01-01",
+        responses: { accomplishments: [" "] },
+      },
+    ],
+  });
+  assert.equal((await start()).id, next.id);
+  assert.equal(
+    (await agent.ok("upgrade_review", { review_id: a.id, mode: "ok" })).id,
+    next.id,
+  );
   const separate = await ownerRequest(other, "reflections", period);
   assert.notEqual(separate.id, a.id);
   assert.notEqual(

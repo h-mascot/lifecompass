@@ -106,6 +106,13 @@ export function useDraft<T extends Record<string, unknown>>(
     if (!equal(record.baseline[field], saved[field]))
       conflicts.push({ field, mine, latest: saved[field] });
   }
+  // Once a refresh confirms a matching edit, do not resurrect it if
+  // another writer changes that control again.
+  if (
+    state.key === key &&
+    Object.keys(changes).length !== Object.keys(record.edits).length
+  )
+    set({ ...record, edits: changes });
   const dirty = Object.keys(changes).length > 0;
   useLayoutEffect(() => {
     if (dirty) return register(key);
@@ -127,10 +134,8 @@ export function useDraft<T extends Record<string, unknown>>(
     set({ key, edits, baseline, confirmed: false });
   }
   // Call only after the write and authoritative readback both succeed.
-  function commit() {
-    set((old) =>
-      old.key === key ? { ...old, edits: {}, confirmed: true } : old,
-    );
+  function clear(confirmed: boolean) {
+    set((old) => (old.key === key ? { ...old, edits: {}, confirmed } : old));
   }
   return {
     values: { ...saved, ...changes },
@@ -139,7 +144,8 @@ export function useDraft<T extends Record<string, unknown>>(
     resolve,
     dirty,
     edit,
-    commit,
+    commit: () => clear(true),
+    discard: () => clear(false),
     confirmed: !dirty && record.confirmed,
   };
 }
@@ -173,7 +179,12 @@ export function DraftConflicts({
       <h2>Changed elsewhere</h2>
       <p>Choose which version to keep. Save when you’re ready.</p>
       {draft.conflicts.map(({ field, latest, mine }) => (
-        <div key={field} className="rule">
+        <div
+          key={field}
+          className="rule"
+          role="group"
+          aria-label={label(field)}
+        >
           <strong>{label(field)}</strong>
           <div className="grid pair">
             <div>

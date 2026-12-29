@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Pool, PoolClient } from "pg";
 import type { Dump } from "./import/sql";
+import { QUESTIONS } from "./questions";
 import { reflectionProgress } from "./journal";
 import type { Mode } from "./types";
 
@@ -51,8 +52,9 @@ function reconcile(
     return proposed;
   if (isDeepStrictEqual(original, proposed)) return stored;
   const base = original ?? {};
+  const type = QUESTIONS.find((q) => q.id === key)?.type;
   if (
-    (key !== "calendar" && key !== "life_areas_past") ||
+    (type !== "calendar" && type !== "rating") ||
     !isMap(base) ||
     !isMap(stored) ||
     !isMap(proposed)
