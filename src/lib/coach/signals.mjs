@@ -186,9 +186,7 @@ export function advice(h, drift) {
       ],
       overload: [
         "What will you take off your plate to protect " + title + "?",
-        "Decline one optional meeting today to protect a 20 minute block for " +
-          title +
-          ".",
+        "Clear one 20 minute block tomorrow for " + title + ".",
       ],
       contradiction: [
         "What will you say no to the next time it competes with " + title + "?",
@@ -197,10 +195,14 @@ export function advice(h, drift) {
           " on tomorrow’s calendar before taking another request.",
       ],
       stalled: [
-        "What would count as visible progress on " + title + "?",
-        "Spend the first 15 minutes tomorrow producing one small deliverable for " +
+        target.measure
+          ? "You chose “" +
+            short(target.measure) +
+            "” as your measure. What would move it tomorrow?"
+          : "What would count as visible progress on " + title + "?",
+        "Reserve the first 25 minutes tomorrow for " +
           title +
-          ".",
+          " before opening your inbox.",
       ],
       neglect: [
         "Which commitment keeps displacing " + title + "?",
@@ -216,7 +218,7 @@ export function advice(h, drift) {
       targets.find((g) => d?.goalIds?.includes(g.id)) ||
       h.goals.find((g) => active(g, h.today)) ||
       h.aims[0];
-    const a = h.v1Answers.find((a) => a.answer?.trim());
+    const a = h.v1Answers.findLast((a) => a.answer?.trim());
     if (t) {
       const linked = d?.goalIds?.includes(t.id);
       result.push({

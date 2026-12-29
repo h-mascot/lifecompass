@@ -113,6 +113,17 @@ test("two accounts cannot read, link or overwrite one another's plans, proposals
     },
     400,
   );
+  await b.save(
+    "decision",
+    {
+      date: today,
+      text: "Question about another journal",
+      nextStep: "Take a walk tomorrow",
+      status: "accepted",
+      evidence: [goals[0].id],
+    },
+    400,
+  );
   await b.save("purpose", "Repair local bicycles");
   const answer = await b.coach("Repair bicycles on Saturday", {
     optIn: true,

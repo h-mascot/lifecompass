@@ -1,7 +1,15 @@
 import type { PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
-import { Failure } from "./database";
-import { emptyPlan, areas, type Plan, type State, type Proposal } from "./plan";
+import { Failure, journal } from "./database";
+import type { Journal } from "./journal";
+import {
+  journalAnswers,
+  emptyPlan,
+  areas,
+  type Plan,
+  type State,
+  type Proposal,
+} from "./plan";
 import { active } from "./coach/signals.mjs";
 import { endpoint } from "./coach/model.mjs";
 
@@ -301,9 +309,27 @@ export async function changePlan(
       case "review":
         put(p.reviews, b.value, (x) => x.period);
         break;
-      case "decision":
+      case "decision": {
+        const ids = evidence(b.value.evidence);
+        const known = new Set([
+          ...p.aims.map((a) => a.id),
+          ...p.goals.map((g) => g.id),
+          ...p.days.map((d) => d.id),
+          ...p.reviews.map((r) => "review:" + r.period),
+          ...p.proposals.map((a) => a.proposalId),
+        ]);
+        if (ids.some((key) => key.startsWith("r:"))) {
+          const data = await journal(db, uid).read();
+          for (const a of journalAnswers(data as unknown as Journal, true))
+            known.add(a.id);
+        }
+        requireValid(
+          ids.every((key) => known.has(key)),
+          "Evidence is not in this journal",
+        );
         put(p.decisions, b.value, (x) => x.nextStep);
         break;
+      }
       default:
         throw new Failure(400, "Unknown plan change");
     }

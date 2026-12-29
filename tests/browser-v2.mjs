@@ -14,7 +14,7 @@ try {
       reducedMotion: "reduce",
     });
     page.setDefaultTimeout(7000);
-    // A fixed browser calendar keeps this test in the middle of a quarter.
+    // A fixed browser calendar keeps the seven logged days inside one quarter.
     await page.clock.setFixedTime(new Date("2026-12-29T12:00:00"));
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
@@ -228,7 +228,15 @@ try {
       await click("History");
       await screen("history");
       await click("Checks");
-      await page.getByText(/Draft three coastal essays on Tuesday/).waitFor();
+      await page
+        .locator(".entry strong")
+        .filter({ hasText: /Draft three coastal essays on Tuesday/ })
+        .waitFor();
+      await page.locator("summary").click();
+      await page
+        .locator("details[open]")
+        .getByText(/2026-Q4/)
+        .waitFor();
       await click("Days");
       await page.getByText(did).click();
       assert.equal(
@@ -240,6 +248,14 @@ try {
       await page
         .getByRole("textbox", { name: "What did you do?" })
         .fill("Wrote and revised the first page.");
+      const warning = page.waitForEvent("dialog");
+      const navigate = click("Reviews");
+      await (await warning).dismiss();
+      await navigate;
+      assert.equal(
+        await page.locator("textarea[name=did]").inputValue(),
+        "Wrote and revised the first page.",
+      );
       await saved("Update review");
       await click("Today");
       for (let i = 1; i <= 2; i++) {

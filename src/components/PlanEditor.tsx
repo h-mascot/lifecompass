@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { areas, journalAnswers, type Goal, type Aim } from "@/lib/plan";
 import { quarter, credits } from "@/lib/coach/signals.mjs";
-import { fields, type Workspace } from "./Compass";
+import { fields, type Workspace } from "./workspace";
 import { Icon } from "./Frame";
 
 type Draft = {
@@ -18,7 +18,8 @@ export default function PlanEditor({
   save,
   busy,
   go,
-}: Workspace) {
+  cancel,
+}: Workspace & { cancel: () => void }) {
   const [draft, set] = useState<Draft>();
   const [link, choose] = useState("");
   const answers = journalAnswers(journal).reverse();
@@ -267,7 +268,13 @@ export default function PlanEditor({
               <button className="primary">
                 Save {isPurpose ? "purpose" : isAim ? "aim" : "goal"}
               </button>
-              <button type="button" onClick={() => open()}>
+              <button
+                type="button"
+                onClick={() => {
+                  cancel();
+                  open();
+                }}
+              >
                 Cancel
               </button>
             </div>

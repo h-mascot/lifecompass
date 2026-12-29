@@ -27,20 +27,29 @@ export default function Dashboard() {
     [busy, lock] = useState(false);
   const [draft, updateDraft] = useState<Record<string, unknown>>({});
   const dirty = Object.keys(draft).length > 0;
+  const [pending, setPending] = useState(false);
+  function discard() {
+    if (!pending) return true;
+    if (!window.confirm("Leave without saving your changes?")) return false;
+    setPending(false);
+    return true;
+  }
   function edit(key: string, value: unknown) {
     updateDraft((old) => ({ ...old, [key]: value }));
     say("Unsaved changes");
   }
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !pending) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [dirty, pending]);
   async function leave(t: string) {
+    if (t === tab) return;
+    if (!discard()) return;
     if (dirty && !(await submit("save", { id, answers: draft }))) return;
     if (t === "Sign out") await submit("logout", {});
     else go(t);
@@ -135,9 +144,27 @@ export default function Dashboard() {
         {msg}
       </p>
       {mainTabs.includes(tab) && (
-        <Compass
-          {...{ state, setState, tab, go, journal: data, busy, lock, say }}
-        />
+        <div
+          onChange={(event) => {
+            if ((event.target as HTMLElement).closest("form")) setPending(true);
+          }}
+        >
+          <Compass
+            {...{
+              state,
+              setState,
+              tab,
+              go,
+              journal: data,
+              busy,
+              lock,
+              say,
+              discard,
+              pending,
+              setPending,
+            }}
+          />
+        </div>
       )}
       {tab === "Timeline" && (
         <>
@@ -154,6 +181,7 @@ export default function Dashboard() {
           className="row panel"
           onSubmit={(e) => {
             e.preventDefault();
+            if (!discard()) return;
             submit(
               "reflections",
               Object.fromEntries(new FormData(e.currentTarget)),

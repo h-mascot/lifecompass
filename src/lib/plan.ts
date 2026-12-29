@@ -89,10 +89,12 @@ export const emptyPlan = (): Plan => ({
   decisions: [],
 });
 
-export function journalAnswers(journal: Journal) {
+export function journalAnswers(journal: Journal, includePrevious = false) {
   const prior = new Set(journal.reflections.map((r) => r.upgraded_from));
   const latest = new Map(
-    journal.reflections.filter((r) => !prior.has(r.id)).map((r) => [r.id, r]),
+    journal.reflections
+      .filter((r) => includePrevious || !prior.has(r.id))
+      .map((r) => [r.id, r]),
   );
   return journal.responses
     .flatMap((a) => {

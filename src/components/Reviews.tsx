@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fields, fmt, type Workspace } from "./Compass";
+import { fields, fmt, type Workspace } from "./workspace";
 import { rollup, type Day, type Plan } from "@/lib/plan";
 import { quarter } from "@/lib/coach/signals.mjs";
 import { Icon } from "./Frame";
@@ -197,6 +197,7 @@ export function Reviews({
 }
 
 export function History({
+  cite,
   state: { plan },
   day,
   review,
@@ -214,13 +215,15 @@ export function History({
     ...plan.reviews.map((r) => ({
       tab: "Reviews",
       id: r.period,
-      date:
-        r.period.length === 4
-          ? r.period + "-12-31"
-          : r.period.slice(0, 4) +
-            "-" +
-            String(3 * Number(r.period.at(-1))).padStart(2, "0") +
-            "-31",
+      date: new Date(
+        Date.UTC(
+          +r.period.slice(0, 4),
+          r.period.length === 4 ? 12 : 3 * Number(r.period.at(-1)),
+          0,
+        ),
+      )
+        .toISOString()
+        .slice(0, 10),
       node: (
         <button className="entry" onClick={() => review(r.period)}>
           <small>{r.period} review</small>
@@ -242,6 +245,7 @@ export function History({
             <strong>{p.text}</strong>
           </p>
           {p.reason}
+          {cite(p.evidence)}
         </div>
       ),
     })),
@@ -256,6 +260,7 @@ export function History({
           </small>
           <p>{d.text}</p>
           <strong>{d.nextStep}</strong>
+          {cite(d.evidence)}
         </div>
       ),
     })),

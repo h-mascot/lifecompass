@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { fmt, fields, type Workspace } from "./Compass";
+import { fmt, fields, type Workspace } from "./workspace";
 import { Icon } from "./Frame";
-import { historyOf, type Analysis, type Findings } from "@/lib/plan";
+import { type Analysis, type Findings } from "@/lib/plan";
 
 export default function Coach({
   state,
   today,
-  journal,
+  cite,
   save,
   busy,
   findings,
@@ -21,40 +21,6 @@ export default function Coach({
   const { plan, optIn, configured } = state;
   const [input, type] = useState("");
   const latest = plan.proposals.at(-1);
-  const evidence = new Map<string, string>();
-  for (const a of plan.aims)
-    evidence.set(a.id, "Aim · " + a.title + (a.why ? " · " + a.why : ""));
-  for (const g of plan.goals)
-    evidence.set(
-      g.id,
-      [
-        g.period,
-        g.title,
-        g.measure,
-        g.targetPerWeek && g.targetPerWeek + " per week",
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    );
-  for (const d of plan.days)
-    evidence.set(
-      d.id,
-      [fmt(d.date), d.did, d.note].filter(Boolean).join(" · "),
-    );
-  for (const p of plan.proposals)
-    evidence.set(p.proposalId, "Proposal · " + p.text);
-  for (const a of historyOf(plan, journal, today).v1Answers)
-    evidence.set(a.id, a.year + " · " + a.question + " · " + a.answer);
-  function cite(ids: string[]) {
-    return (
-      <details className="evidence">
-        <summary>View evidence ({ids.length})</summary>
-        {ids.map((id) => (
-          <p key={id}>{evidence.get(id) || "Source no longer available"}</p>
-        ))}
-      </details>
-    );
-  }
   const suggested = findings.recommendations.filter(
     (a) => !plan.decisions.some((d) => d.nextStep === a.nextStep),
   );

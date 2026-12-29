@@ -1,7 +1,6 @@
 "use client";
-import { useState, useEffect, useMemo, type FormEvent } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { api } from "@/lib/client";
-import type { Journal } from "@/lib/journal";
 import {
   historyOf,
   journalAnswers,
@@ -21,39 +20,12 @@ import PlanEditor from "./PlanEditor";
 import { Reviews, History } from "./Reviews";
 import Coach from "./Coach";
 
-export function localDate() {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 10);
-}
-export function fmt(
-  date: string,
-  options: Intl.DateTimeFormatOptions = {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  },
-) {
-  return new Date(date + "T12:00:00").toLocaleDateString("en-GB", options);
-}
-export const fields = (event: FormEvent<HTMLFormElement>) => {
-  event.preventDefault();
-  return Object.fromEntries(new FormData(event.currentTarget)) as Record<
-    string,
-    string
-  >;
-};
-export type Workspace = {
-  state: State;
-  journal: Journal;
-  go: (tab: string) => void;
-  busy: boolean;
-  today: string;
-  save: (kind: string, value: unknown, message?: string) => Promise<boolean>;
-};
-type Props = Omit<Workspace, "today" | "save"> & {
+import { citations, fields, fmt, localDate, type Workspace } from "./workspace";
+type Props = Omit<Workspace, "today" | "save" | "cite"> & {
   tab: string;
+  pending: boolean;
+  setPending: (flag: boolean) => void;
+  discard: () => boolean;
   setState: (state: State) => void;
   lock: (busy: boolean) => void;
   say: (msg: string) => void;
@@ -68,6 +40,9 @@ export default function Compass({
   busy,
   lock,
   say,
+  pending,
+  setPending,
+  discard,
 }: Props) {
   const [today, setToday] = useState(localDate);
   const [date, select] = useState(today);
@@ -79,11 +54,11 @@ export default function Compass({
       if (now !== today) {
         setToday(now);
         setAnalysis(undefined);
-        if (date === today) select(now);
+        if (date === today && !pending) select(now);
       }
     }, 60000);
     return () => clearInterval(timer);
-  }, [today, date]);
+  }, [today, date, pending]);
   const plan = state.plan;
   const local = useMemo(
     () => signals(historyOf(plan, journal, today)) as Findings,
@@ -96,6 +71,7 @@ export default function Compass({
     try {
       const next = await api("plan", { kind, value, revision: state.revision });
       setState(next);
+      if (kind !== "decision" && kind !== "consent") setPending(false);
       if (kind !== "decision") setAnalysis(undefined);
       say(message);
       return true;
@@ -115,7 +91,10 @@ export default function Compass({
         proposal,
         revision: state.revision,
       });
-      if (response.state) setState(response.state);
+      if (response.state) {
+        setState(response.state);
+        setPending(false);
+      }
       setAnalysis(response.analysis);
       return true;
     } catch (e) {
@@ -125,25 +104,63 @@ export default function Compass({
       lock(false);
     }
   }
-  const props = { state, today, journal, go, busy, save };
+  const cite = useMemo(() => citations(plan, journal), [plan, journal]);
+  const props = {
+    state,
+    today,
+    journal,
+    go: (t: string) => {
+      if (discard()) go(t);
+    },
+    busy,
+    save,
+    cite,
+  };
   function day(d: string) {
+    if (!discard()) return;
     select(d);
     go("Today");
   }
   function review(p: string) {
+    if (!discard()) return;
     setPeriod(p);
     go("Reviews");
   }
-  if (tab === "Plan") return <PlanEditor {...props} />;
+  if (tab === "Plan")
+    return <PlanEditor {...props} cancel={() => setPending(false)} />;
   if (tab === "Reviews")
-    return <Reviews {...props} {...{ period, setPeriod, day }} />;
+    return (
+      <Reviews
+        {...props}
+        {...{
+          period,
+          setPeriod: (p: string) => {
+            if (!busy && period !== p && discard()) setPeriod(p);
+          },
+          day,
+        }}
+      />
+    );
   if (tab === "History") return <History {...props} {...{ day, review }} />;
   if (tab === "Coach")
     return <Coach {...props} {...{ findings, mode: analysis?.mode, check }} />;
-  return <Today {...props} {...{ date, select, findings, review }} />;
+  return (
+    <Today
+      {...props}
+      {...{
+        date,
+        select: (d: string) => {
+          if (!busy && date !== d && discard()) select(d);
+        },
+        findings,
+        review,
+      }}
+    />
+  );
 }
 function Today({
   state,
+  cite,
   go,
   today,
   date,
@@ -349,6 +366,7 @@ function Today({
               {next.map((n) => (
                 <div key={n.nextStep} className="task">
                   <p>{n.nextStep}</p>
+                  {cite(n.evidence)}
                   <button
                     disabled={busy}
                     onClick={() =>
