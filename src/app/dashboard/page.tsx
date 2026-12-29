@@ -6,6 +6,7 @@ import { MODE_INFO, PERIOD_INFO } from "@/lib/types";
 import { QUESTIONS } from "@/lib/questions";
 import Editor from "@/components/Editor";
 import Insights from "@/components/Insights";
+import AgentSettings from "@/components/AgentSettings";
 function highlight(value: string, q: string) {
   const terms = q.match(/[\p{L}\p{N}]+/gu);
   return terms
@@ -14,7 +15,7 @@ function highlight(value: string, q: string) {
         .map((t, i) => (i % 2 ? <mark key={i}>{t}</mark> : t))
     : value;
 }
-const tabs = ["Timeline", "Insights", "Search", "Import", "Print"];
+const tabs = ["Timeline", "Insights", "Search", "Import", "Print", "Settings"];
 export default function Dashboard() {
   const [data, set] = useState<Journal>(),
     [tab, view] = useState("Timeline"),
@@ -141,6 +142,7 @@ export default function Dashboard() {
       <p className="status" role="status">
         {msg}
       </p>
+      {tab === "Settings" && <AgentSettings />}
       {tab === "Timeline" && (
         <>
           <small>PERSONAL ARCHIVE · {years.length} YEARS</small>
