@@ -75,41 +75,6 @@ async function account() {
   };
 }
 
-test("import derives missing progress from each owner's merged reflection", async () => {
-  const a = await account(),
-    b = await account();
-  const id = "field2025";
-  const restore = (user, responses) =>
-    user.call("import", {
-      reflections: [{ id, year: 2025, mode: "quick", responses }],
-    });
-  const progress = async (user) =>
-    (await user.call("journal")).reflections[0].progress;
-  await restore(b, { gratitude: "A day outside" });
-  await restore(a, {
-    commitment: "Write each week",
-    three_words: ["Home", "Salt", "Air"],
-    accomplishments: ["Finished one essay"],
-    word_of_year: "Attention",
-    dreams: ["Hike with the kids"],
-    life_areas_past: { work: "  " },
-    gratitude: [" "],
-    calendar: { May: "Another mode" },
-  });
-  assert.equal(await progress(a), 62);
-  const before = await a.call("export");
-  await a.call("save", { id, answers: {} });
-  assert.equal(await progress(a), 62);
-  assert.deepEqual((await a.call("export")).responses, before.responses);
-  await restore(a, { gratitude: "A new reader" });
-  assert.equal(await progress(a), 75);
-  await a.call("import", {
-    responses: [{ reflection_id: id, question_id: "dreams", value: [] }],
-  });
-  assert.equal(await progress(a), 62);
-  assert.equal(await progress(b), 12);
-});
-
 test("plan and coach require sessions, trusted origin and bounded input", async () => {
   const user = await account();
   await request("", "plan", undefined, 401);
@@ -124,7 +89,7 @@ test("plan and coach require sessions, trusted origin and bounded input", async 
   assert.equal((await user.call("plan")).revision, 0);
 });
 
-test("two accounts cannot read, link or overwrite one another's plans, proposals or exports", async () => {
+test("two accounts cannot read, link or overwrite one another's plans, proposals or exports", async (t) => {
   const a = await account(),
     b = await account();
   const { aims } = await a.save("aim", aim);
@@ -192,6 +157,42 @@ test("two accounts cannot read, link or overwrite one another's plans, proposals
   const after = await a.call("plan");
   assert.equal(after.revision, original.revision + 1);
   assert.deepEqual(after.plan.proposals, original.plan.proposals);
+
+  await t.test(
+    "import derives missing progress from each owner's merged reflection",
+    async () => {
+      const id = "field2025";
+      const restore = (user, responses) =>
+        user.call("import", {
+          reflections: [{ id, year: 2025, mode: "quick", responses }],
+        });
+      const progress = async (user) =>
+        (await user.call("journal")).reflections[0].progress;
+      await restore(b, { gratitude: "A day outside" });
+      await restore(a, {
+        commitment: "Write each week",
+        three_words: ["Home", "Salt", "Air"],
+        accomplishments: ["Finished one essay"],
+        word_of_year: "Attention",
+        dreams: ["Hike with the kids"],
+        life_areas_past: { work: "  " },
+        gratitude: [" "],
+        calendar: { May: "Another mode" },
+      });
+      assert.equal(await progress(a), 62);
+      const before = await a.call("export");
+      await a.call("save", { id, answers: {} });
+      assert.equal(await progress(a), 62);
+      assert.deepEqual((await a.call("export")).responses, before.responses);
+      await restore(a, { gratitude: "A new reader" });
+      assert.equal(await progress(a), 75);
+      await a.call("import", {
+        responses: [{ reflection_id: id, question_id: "dreams", value: [] }],
+      });
+      assert.equal(await progress(a), 62);
+      assert.equal(await progress(b), 12);
+    },
+  );
 });
 
 test("JSON round trip, opt-in isolation and rollback on a late invalid plan", async () => {

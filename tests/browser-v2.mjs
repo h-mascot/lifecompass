@@ -331,7 +331,9 @@ try {
         await page.locator("textarea[name=did]").inputValue(),
         "Wrote and revised the first page.",
       );
+      await note.fill("  " + previous + "  ");
       await saved("Update review");
+      assert.equal(await note.inputValue(), previous);
       assert.equal(await dailyStatus.innerText(), "Review saved");
       await click("Today");
       for (let i = 1; i <= 2; i++) {

@@ -267,6 +267,12 @@ form.row > select[name="period"] {
 .entry p:last-child {
   margin-bottom: 0;
 }
+.entryMeta {
+  row-gap: 3px;
+}
+.entryMeta .muted {
+  font-size: 0.875rem;
+}
 .entry em {
   display: block;
   font: italic 1.6rem Georgia;

@@ -195,7 +195,8 @@ function Today({
     (d) => d.date >= offset(today, -6) && d.date <= today,
   );
   const log = days.find((d) => d.date === date);
-  const [confirmed, setConfirmed] = useState(false);
+  // Reload the server's trimmed text only after this form saves successfully.
+  const [saves, setSaves] = useState(0);
   const goals = plan.goals.filter((g) => active(g, date));
   const entries = journalAnswers(journal);
   const prior =
@@ -311,7 +312,6 @@ function Today({
               const data = new FormData(e.currentTarget);
               const selected = data.getAll("goal");
               const saved = log?.goalIds ?? [];
-              setConfirmed(false);
               setPending(
                 data.get("did") !== (log?.did ?? "") ||
                   data.get("note") !== (log?.note ?? "") ||
@@ -322,19 +322,19 @@ function Today({
             onSubmit={async (e) => {
               const goalIds = new FormData(e.currentTarget).getAll("goal");
               const { did, note } = fields(e);
-              setConfirmed(false);
               const ok = await save(
                 "day",
                 { date, did, note, goalIds, energy: log?.energy ?? null },
                 "",
               );
-              setConfirmed(ok);
+              if (ok) setSaves((n) => n + 1);
             }}
           >
             <fieldset disabled={busy}>
               <label>
                 What did you do?
                 <textarea
+                  key={saves}
                   name="did"
                   required
                   rows={2}
@@ -366,6 +366,7 @@ function Today({
               <label>
                 What got in the way? <span className="muted">Optional</span>
                 <input
+                  key={saves}
                   name="note"
                   maxLength={500}
                   defaultValue={log?.note}
@@ -379,7 +380,7 @@ function Today({
                 >
                   {pending
                     ? "Unsaved changes"
-                    : confirmed
+                    : saves > 0
                       ? "Review saved"
                       : log
                         ? "Saved · editable"

@@ -293,15 +293,21 @@ export default function Dashboard() {
                         key={r.id}
                         onClick={() => open(r.id)}
                       >
-                        <strong>
-                          {r.period_label || PERIOD_INFO[r.period].name}
-                        </strong>{" "}
-                        · {r.mode} ·{" "}
-                        {previous.has(r.id)
-                          ? "Earlier version"
-                          : r.completed
-                            ? "Complete"
-                            : reflectionProgress(r.mode, r.answers).label}
+                        <span className="between entryMeta">
+                          <span>
+                            <strong>
+                              {r.period_label || PERIOD_INFO[r.period].name}
+                            </strong>{" "}
+                            · {r.mode}
+                          </span>
+                          <span className="muted">
+                            {previous.has(r.id)
+                              ? "Earlier version"
+                              : r.completed
+                                ? "Complete"
+                                : reflectionProgress(r.mode, r.answers).label}
+                          </span>
+                        </span>
                         <em>{display(r.answers.word_of_year)}</em>
                       </button>
                     ))}
@@ -382,7 +388,7 @@ export default function Dashboard() {
             </form>
             {hits?.length === 0 && (
               <section className="panel">
-                <h2>No matching reflection answers</h2>
+                <h2>No matching reflections</h2>
                 <p>Daily reviews live in History, under Days.</p>
                 <button onClick={() => go("History", true)}>
                   View daily history
