@@ -48,13 +48,12 @@ async function handle(req: Request) {
       [digest(bearer[1])],
     )
   ).rows[0];
-  if (!token) return json({ error: unauthorized.message }, 401);
+  if (!token?.active) return json({ error: unauthorized.message }, 401);
+  if (!(await allow("mcp:" + token.id, 60, 60)))
+    return json({ error: "Rate limit exceeded" }, 429);
 
   const trace: Trace = { tool: "request", targets: [], id: null };
   try {
-    if (!token.active) throw unauthorized;
-    if (!(await allow("mcp:" + token.id, 60, 60)))
-      throw new Failure(429, "Rate limit exceeded");
     const origin = req.headers.get("origin");
     if (
       origin !== null &&

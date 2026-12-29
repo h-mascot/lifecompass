@@ -364,6 +364,14 @@ test("coaching is append-only, retry-safe across tokens, scoped by agent and ind
 
 const ping = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" });
 
+async function activityCount(tokenId) {
+  const { rows } = await db.query(
+    "select count(*)::int as total from agent_activity where token_id=$1",
+    [tokenId],
+  );
+  return rows[0].total;
+}
+
 test("session settings require owner and Origin, bearer-only MCP rejects revoked and expired grants", async () => {
   const form = { agent: "Settings", days: 7, scopes };
   const evil = "https://elsewhere.example.test";
@@ -406,13 +414,17 @@ test("session settings require owner and Origin, bearer-only MCP rejects revoked
   );
   assert.equal((await post(token, ping)).status, 200);
   assert.equal((await session(a, "revoke-agent-token", { id })).status, 200);
+  const afterRevocation = await activityCount(id);
   assert.equal((await post(token, ping, { cookie: a.cookie })).status, 401);
+  assert.equal(await activityCount(id), afterRevocation);
   const expired = await issue(a);
   await db.query(
     "update agent_tokens set expires_at=now()-interval '1 hour' where id=$1",
     [expired.id],
   );
+  const afterExpiry = await activityCount(expired.id);
   assert.equal((await post(expired.token, ping)).status, 401);
+  assert.equal(await activityCount(expired.id), afterExpiry);
 });
 
 test("bad calls, denied writes and streaming limits are audited without user input", async () => {
@@ -463,15 +475,17 @@ test("bad calls, denied writes and streaming limits are audited without user inp
 });
 
 test("rate limit is per token", async () => {
-  const { token } = await issue(b);
+  const { id, token } = await issue(b);
   for (let i = 0; i < 60; i++) {
     const r = await post(token, ping);
     assert.equal(r.status, 200);
     await r.text();
   }
+  const atLimit = await activityCount(id);
   const denied = await post(token, ping);
   assert.equal(denied.status, 429);
   assert.ok(denied.headers.has("retry-after"));
+  assert.equal(await activityCount(id), atLimit);
   assert.equal((await post((await issue(b)).token, ping)).status, 200);
 });
 
