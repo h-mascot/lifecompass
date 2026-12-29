@@ -77,8 +77,9 @@ export type Findings = {
   recommendations: Advice[];
 };
 export type Analysis = {
-  mode: "model" | "off" | "unavailable";
+  mode: "model" | "off" | "unavailable" | "limit";
   result: Findings;
+  resetAt?: string;
 };
 export const emptyPlan = (): Plan => ({
   purpose: "",
@@ -138,7 +139,7 @@ export function historyOf(plan: Plan, journal: Journal, today: string) {
         .map((r) => ({
           id: "coach:" + r.id,
           year: Number(r.occurred_on.slice(0, 4)),
-          question: r.kind + " by " + r.author,
+          question: r.kind,
           answer: [r.occurred_on, r.title, r.body, r.source].join(" · "),
         })),
     ],
