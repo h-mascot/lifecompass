@@ -16,6 +16,16 @@ Configure RESEND_API_KEY and MAIL_FROM for magic links to existing accounts. Wit
 
 Export JSON before importing. Use one owner's data at a time. Import parses literal SQL records without executing SQL. Matching reflection IDs, answers by reflection and prompt, achievement types and profile fields are updated in one transaction. Other entries remain. Earlier upgrade versions stay available in the timeline and export. Annual evidence uses only the latest versions. Keyword matches are a reading aid and do not prove completion.
 
+## Planning and coaching
+
+Apply `db/migrations/004_compass.sql` after the three journal migrations. A returning user can copy answers into a purpose and a longer aim under Plan. Link a yearly goal, then a quarterly goal. Logging a quarter on Today also counts toward its year. Reviews shows the underlying days and the yearly view includes quarterly decisions. Timeline keeps the original guided reflections.
+
+The local coach runs without a service. To offer optional text analysis, set server-only `COACH_BASE_URL` (an HTTPS API root ending in `/v1`, or HTTP loopback for development), `COACH_API_KEY`, a pinned `COACH_MODEL` and optionally `COACH_TIMEOUT_MS` (default 15000). Use a provider approved to process private journal entries. Enabling this option on the server leaves each account opted out. A person must choose Allow model coaching and then request a check. Normal journal saves do not call the model. Turn it off under Coach. The API uses one request, without tools or redirects. Failures revert to local analysis.
+
+JSON retains schema version 1 for journal readers and adds `compass.version = 2` and `compass.plan`. Import merges by aim and goal ID, day, review period, proposal ID and action text. Export excludes model consent. Journal import still has a 5 MiB limit. Markdown includes the plan for reading.
+
+For synthetic evaluation run `node scripts/coach-eval.mjs tests/fixtures/coach.json`. The CLI prints one JSON object with drift, alignment and recommendations. It uses no database. Supplying the model environment to this command authorizes sending that fixture. Leave the variables unset for local rules only. The production check uses a separate loopback test double and never forwards fixtures to an operator's endpoint.
+
 ## Nightly backup
 
 Schedule `scripts/backup-to-glacier.sh` nightly, for example `15 2 * * * cd /srv/lifecompass && scripts/backup-to-glacier.sh` in a scheduler providing DATABASE_URL, BACKUP_KEY (high entropy, escrow separately), GLACIER_BACKUP_BUCKET (bucket name) and an AWS role with upload access. Install AWS CLI and a pg_dump version compatible with the database. Monitor exit status. Node streams AES-256-GCM archives (LC01, 16-byte salt, 12-byte nonce, ciphertext, 16-byte tag) with PBKDF2-SHA256 at 600,000 iterations. The dry run checks round trip and tamper rejection without AWS. Legacy CBC files are incompatible.

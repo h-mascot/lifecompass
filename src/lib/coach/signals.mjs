@@ -341,7 +341,23 @@ export function signals(input) {
     } else if (!logged.some((d) => rest.test(line(d)))) {
       const n = g.targetPerWeek || 1;
       const scarce = linked.length === 0 && logged.length >= 5;
-      const impossible = linked.length + (7 - logged.length) < n;
+      // When someone starts tagging a specific quarter after tagging only
+      // its parent, those earlier days are ambiguous. Don't manufacture
+      // credit in the review, or call new progress a stall on that basis.
+      const switching =
+        g.parentId && linked.length && linked.at(-1) === logged.at(-1);
+      const ambiguous = switching
+        ? logged.filter(
+            (d) =>
+              !linked.includes(d) &&
+              d.goalIds?.includes(g.parentId) &&
+              !current.some(
+                (other) =>
+                  other.parentId === g.parentId && d.goalIds.includes(other.id),
+              ),
+          ).length
+        : 0;
+      const impossible = linked.length + ambiguous + (7 - logged.length) < n;
       if (scarce || impossible) {
         const since = logged.find((d) => !linked.includes(d))?.date;
         add(

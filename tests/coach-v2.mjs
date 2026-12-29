@@ -199,3 +199,20 @@ test("failed, oversized and malformed completions fall back without retry", asyn
     send.mock.restore();
   }
 });
+
+test("adopting quarter tags after parent tags is ambiguous, not a stall or automatic credit", () => {
+  const h = history();
+  for (const d of h.days) d.goalIds = ["y"];
+  assert.ok(
+    signals(h).drift.some((d) => d.targetId === "q" && d.kind === "neglect"),
+  );
+  h.days.at(-1).goalIds = ["q"];
+  h.days.at(-1).did = "Interviewed two builders";
+  assert.deepEqual(signals(h).drift, []);
+  assert.ok(!credits(h.goals, h.days[0]).has("q"));
+  // Unrelated work cannot fill the gap.
+  for (const d of h.days.slice(0, -1)) d.goalIds = [];
+  assert.ok(
+    signals(h).drift.some((d) => d.targetId === "q" && d.kind === "stalled"),
+  );
+});
