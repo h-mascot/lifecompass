@@ -194,6 +194,13 @@ async function handle(
       const data = await api.read();
       if (action === "journal") return json(data);
       data.coaching_records = await coachingRecords(db, uid);
+      data.answer_history = (
+        await db.query(
+          `select reflection_id, question_id, previous_value, token_id, replaced_at
+           from agent_answer_history where user_id=$1 order by id`,
+          [uid],
+        )
+      ).rows;
       const md = req.nextUrl.searchParams.get("format") === "md";
       return new NextResponse(
         md
