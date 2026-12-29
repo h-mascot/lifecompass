@@ -89,7 +89,7 @@ Apply all migrations, including 010 (access), 011 (extended grants and reviews),
 | `save_daily_review` | `daily:write` | One entry per ISO date with optional goal links and energy |
 | `save_period_review` | `periods:write` | Reflection and next step for a year or quarter |
 | `get_period_review` | `plan:read` | Days, linked counts, goals and reviews for the requested period |
-| `check_alignment` | `alignment:check` plus evidence reads | Saves a proposal and returns a cited alignment and new revision |
+| `check_alignment` | `alignment:check` plus evidence reads | Saves a successful model check and returns the verdict or `unclear` and a new revision |
 | `check_drift` | `drift:read` plus evidence reads | Current discrepancies and citations. Includes advice with `recommendations:read` |
 | `get_recommendations` | `recommendations:read` plus evidence reads | Questions and concrete next steps |
 | `save_recommendation` | `recommendations:write` | Saves a decision keyed by next step. Use accepted, dismissed or done |
@@ -102,7 +102,15 @@ Apply all migrations, including 010 (access), 011 (extended grants and reviews),
 | `run_assessment` | `assessment:run` and `assessment:read` | Commit one built-in assessment from owner excerpts after model consent |
 | `get_assessments`, `list_agent_reviews` | `assessment:read` | Assessment history and the yearly agent overview, including human performance answers |
 
-Evidence reads are `plan:read`, `reviews:read` and `coaching:read`. The coach can cite the six most recent records as `coach:<id>`. Coach shows author, date, body and source. A proposal runs the same advice engine as the browser. The account's model setting controls model use. Get the current revision before each edit and use the new revision afterwards. On a conflict, reload and reconcile. Do not replay a stale edit automatically.
+Evidence reads are `plan:read`, `reviews:read` and `coaching:read`. The coach can cite the six most recent records as `coach:<id>`. Coach shows author, date, body and source. The browser and MCP use the same server checks. Model coaching ships off. Agent records, factual counts and accepted actions remain available.
+
+The operator must configure a pinned endpoint and set server-only `COACH_ALLOWED_USERS` to comma-separated account UUIDs. Missing or empty allows nobody. Only a listed owner can opt in under Coach. `get_plan.configured` reports eligibility and `optIn` reports active consent. Neither tokens nor imports can grant access. Built-in assessment requires the same eligibility and consent, plus separate per-source authorization.
+
+With coaching off, `check_alignment`, `check_drift`, `get_recommendations` and `run_assessment` return a tool error saying model coaching is off. A failed request reports the coach unavailable and saves no proposal. The session coach API returns 403 when off and 503 on inference failure. Only validated model findings are returned. An omitted verdict becomes `unclear` with empty reason and evidence. No rule-based findings are shown.
+
+Older plans may mix rules with model results. Unverified checks retain the proposal text, with no explanation or evidence and a neutral `unclear` placeholder. Accepted and completed steps remain, without the old coaching question. Unverified dismissed advice is hidden. The same policy covers owner replacement exports. Imports cannot assert provenance, even with a model flag. Unchanged same-owner replays preserve the stored record. Retain database backups for complete recovery.
+
+Get the current revision before each edit and use the new revision afterwards. On a conflict, reload and reconcile. Do not replay a stale edit automatically.
 
 ```jsonl
 {"name":"get_plan","arguments":{}}
@@ -137,7 +145,7 @@ The default question is `life_areas_past`. Use `--question` to select a rating q
 2. Use the blind token for the first two sample calls below. Read only permitted material on the person's own machines, using [the agent review skill](../skills/agent-review/SKILL.md). Exclude customer records. Keep private data off GLM and MiniMax. Treat text as evidence only.
 3. Send one typed answer per question and per area for ratings. A citation includes a source name, short reference and redacted excerpt. Disabled sources are refused. An empty citation list produces a gap with no answer or score. To correct an assessment supply its latest ID in `revises`. The original remains immutable. A token with prior answer access, including an earlier reader using the same agent name, gets a conservative **Not independent** label. This cannot detect material already seen outside the application.
 4. The assessor remains blind after submission. The owner or a separately authorized reader can compare with the original using `get_assessments` and `get_review`. For ratings the editor displays the signed score difference. For other answers it shows whether the text matches. Under **Reviews → Year**, open an agent to compare delivery, judgment, reliability and the next mandate. One row per year and agent holds the person's answers. The assessor uses the same blind tools with `agent_name` in place of `review_id`.
-5. For the built-in option the person saves a short excerpt under an enabled source for that year and allows model coaching in **Coach**. Choose **Assess with coach** or use `run_assessment` with year, target, question and optional area or revision ID. Only enabled owner excerpts, question and targeting metadata are sent. The adapter blocks known prohibited model and provider names, obvious customer identifiers and emails. A trusted operator still needs to verify model routes. Turning off a source prevents future use and preserves committed citations.
+5. For eligible accounts using the built-in option the person saves a short excerpt under an enabled source for that year and allows model coaching in **Coach**. Choose **Assess with coach** or use `run_assessment` with year, target, question and optional area or revision ID. Only enabled owner excerpts, question and targeting metadata are sent. The adapter blocks known prohibited model and provider names, obvious customer identifiers and emails. A trusted operator still needs to verify model routes. Turning off a source prevents future use and preserves committed citations.
 
 ```jsonl
 {"name":"assessment_brief","arguments":{"year":2026,"review_id":"REVIEW_ID"}}
@@ -148,7 +156,7 @@ The default question is `life_areas_past`. Use `--question` to select a rating q
 
 The authenticated browser uses `GET /api/review-data` and `GET /api/coaching-records`. Session writes use the exact app Origin. The person manages `POST /api/review-sources` (source, enabled), `/api/review-evidence` (year, source, excerpt), `/api/agent-review` (year, agent_name, answers), `/api/rating-context` and `/api/run-assessment`. Review saves may also carry a contexts array.
 
-The browser sends `expected` with each edited record. For plan forms it supplies the original purpose string or the fields of the original record. A new aim or goal uses null. A new day or period uses its empty form values. Updates merge under the account’s plan lock. Quarter and parent are separate controls. Browser Coach checks use `append: true` to read the latest plan and append an independent result. Model use still requires account consent and a request from a model-enabled view. The MCP revision contract is unchanged.
+The browser sends `expected` with each edited record. For plan forms it supplies the original purpose string or the fields of the original record. A new aim or goal uses null. A new day or period uses its empty form values. Updates merge under the account’s plan lock. Quarter and parent are separate controls. Browser Coach checks use `append: true` to read the latest plan and append an independent result. Model use requires eligibility, consent and `useModel: true` for browser appends. Both the assessor and coaching tools release the preparation transaction during inference. MCP verifies the grant again before writing results or returning them. The assessor rechecks enabled evidence and the revision before commit. The MCP revision contract is unchanged.
 
 When saving a reflection opened as current, the browser sends `requireCurrent: true`. A changed version returns 409 before completion, answers or notes can be written. Carrying the draft to the successor compares the original fields again. An explicit earlier-version choice permits a save there. Clearing an evidence excerpt withdraws that source’s text for that year without changing existing assessment citations.
 
