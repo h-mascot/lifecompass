@@ -70,14 +70,44 @@ const rest =
   /\b(planned (?:rest|break|pause|deload|leave|holiday|recovery)|rest week|sick leave|doctor['’]s orders|on vacation|on holiday|intentionally paused|scheduled rest|medical leave)\b/i;
 const friction =
   /\b(stuck|no progress|stalled|spinning my wheels|unchanged|got nowhere|nothing (?:shipped|finished)|procrastinat\w*|blocked again|still planning|another day of planning)\b/i;
-const line = (d) => [d.did, d.note].filter(Boolean).join(" ");
+const line = (d) => [d.did, d.note].filter(Boolean).join(". ");
+// Attribute negative language to its clause, not every goal tagged that day.
+function describes(g, d, pattern) {
+  return line(d)
+    .split(/[.!?;\n]|\b(?:but|then|however)\b/i)
+    .some((clause) => pattern.test(clause) && overlap(g.title, clause) > 0);
+}
+// A competing demand inside an explicitly protected time is stronger
+// evidence than simple keyword similarity.
+function intrusion(title, text) {
+  if (
+    !/\b(call|client|work|office|email|meeting|inbox|scroll|phone|overtime|shift)\w*\b/i.test(
+      text,
+    ) ||
+    /\b(declined|turned down|ignored|refused|no|never|cancelled|avoided)\b/i.test(
+      text,
+    )
+  )
+    return false;
+  const window = text.match(
+    /\b(?:during|through|across|over|instead of|entire|all of) (?:my |the |our )?([^.,;]{3,55})/i,
+  );
+  return (
+    !!window &&
+    overlap(title, window[1]) > 0 &&
+    /\b(?:weekend|evening|dinner|supper|bedtime|breakfast|morning|lunch|family|practice|workout|training|writing|study|kids)\w*\b/i.test(
+      window[1],
+    )
+  );
+}
 function implies(g, d) {
   if (negative.test(line(d))) return false;
   const n = overlap(g.title, d.did);
   return n >= 2 || (n === 1 && words(g.title).length <= 3);
 }
 const unique = (xs) => [...new Set(xs.filter(Boolean))];
-const short = (s) => (s.length > 80 ? s.slice(0, 77) + "..." : s);
+const short = (s) =>
+  s.length > 80 ? s.slice(0, 77) + "..." : s.replace(/[.]$/, "");
 const quoted = (t) => "“" + short(t.title) + "”";
 function alignment(history, p, targets, drift) {
   const matches = [
@@ -113,7 +143,7 @@ function alignment(history, p, targets, drift) {
     reason =
       "Which of your priorities would earn a place on the calendar for this?";
   if (match) {
-    if (Boolean(opposite) !== conflict) {
+    if (Boolean(opposite) !== conflict || intrusion(match.title, p.text)) {
       verdict = "misaligned";
       reason =
         "This appears to work against " +
@@ -278,16 +308,20 @@ export function signals(input) {
         ledger.get(d.id).has(g.id) || (!d.goalIds?.length && implies(g, d)),
     );
     const missed = logged.filter(
-      (d) => negative.test(line(d)) && overlap(g.title, line(d)) > 0,
+      (d) => describes(g, d, negative) || intrusion(g.title, line(d)),
     );
-    const blocked = linked.filter((d) => friction.test(line(d)));
+    const blocked = linked.filter(
+      (d) =>
+        describes(g, d, friction) ||
+        (d.goalIds?.length === 1 && friction.test(line(d))),
+    );
     if (missed.length >= 2) {
       add(
         g,
         "contradiction",
         missed,
         quoted(g) +
-          " is a priority, but you described skipping it on " +
+          " is a priority, but your entries describe competing choices on " +
           missed.length +
           " days.",
       );
