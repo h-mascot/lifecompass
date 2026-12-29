@@ -32,7 +32,7 @@ For synthetic evaluation run `node scripts/coach-eval.mjs tests/fixtures/coach.j
 
 ## Agent access and independent reviews
 
-Apply all migrations in order, through 014. Sign in and use Settings to grant permissions to one agent at a time. Enable only approved evidence sources. Open a Timeline reflection in Agent mode for comparisons or Reviews → Year for the agent performance overview. The [connection guide](docs/agent-access.md) covers the 32 MCP tools, the counts-only context importer, longer lists and the separate assessor role. See [llms.txt](llms.txt) for scheduling and [the verification skill](skills/verify/SKILL.md) for API testing.
+Apply all SQL files in `db/migrations` in order. Sign in and use Settings to grant permissions to one agent at a time. Enable only approved evidence sources. Open a Timeline reflection in Agent mode for comparisons or Reviews → Year for the agent performance overview. The [connection guide](docs/agent-access.md) covers the 32 MCP tools, the counts-only context importer, longer lists and the separate assessor role. See [llms.txt](llms.txt) for scheduling and [the verification skill](skills/verify/SKILL.md) for API testing.
 
 ## Nightly backup
 

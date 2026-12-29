@@ -1,7 +1,7 @@
 # Life Compass agent interface (shared contract for the MCP and v2 lanes)
 
 Endpoint: POST /api/mcp, MCP Streamable HTTP, stateless JSON-RPC. `Authorization: Bearer <token>`.
-Apply the SQL files in `db/migrations` in order through 014.
+Apply all SQL files in `db/migrations` in order.
 Tools in the first release: list_questions, list_reviews, get_review, create_review, save_answers, search_answers, export_journal, append_coaching_record, list_coaching_records.
 Coaching record: {id, kind: "commitment"|"session_note"|"follow_up"|"proposed_plan", occurred_on: "YYYY-MM-DD", due_on?: "YYYY-MM-DD", title, body, source: "where it came from", relates_to?: [record ids], external_id?: "caller idempotency key"}. The server sets author (the token's agent name) and created_at.
 Scopes: reviews:read, reviews:write, coaching:read, coaching:append.
