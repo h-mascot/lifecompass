@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS agent_answer_history (
   token_id uuid NOT NULL,
   replaced_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   FOREIGN KEY (user_id, reflection_id) REFERENCES reflections(user_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (user_id, token_id) REFERENCES agent_tokens(user_id, id)
+  FOREIGN KEY (user_id, token_id) REFERENCES agent_tokens(user_id, id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS agent_answer_history_owner ON agent_answer_history(user_id, reflection_id);
 
@@ -87,8 +87,10 @@ EXECUTE FUNCTION record_agent_replacement();
 
 CREATE OR REPLACE FUNCTION guard_agent_answer_history() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF TG_OP = 'DELETE' AND NOT EXISTS (
-    SELECT FROM reflections WHERE user_id = OLD.user_id AND id = OLD.reflection_id
+  -- After a restore, account deletion may cascade through tokens before reviews.
+  IF TG_OP = 'DELETE' AND (
+    NOT EXISTS (SELECT FROM users WHERE id = OLD.user_id) OR
+    NOT EXISTS (SELECT FROM reflections WHERE user_id = OLD.user_id AND id = OLD.reflection_id)
   ) THEN
     RETURN OLD;
   END IF;
