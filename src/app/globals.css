@@ -416,3 +416,19 @@ fieldset {
     break-inside: avoid;
   }
 }
+
+.draftConflict {
+  background: var(--hint);
+  padding: 18px;
+  border-radius: 16px;
+  margin-bottom: 18px;
+}
+.draftConflict p {
+  white-space: pre-wrap;
+  max-height: 12rem;
+  overflow: auto;
+  margin: 4px 0 12px;
+}
+.draftConflict .grid {
+  margin-top: 8px;
+}

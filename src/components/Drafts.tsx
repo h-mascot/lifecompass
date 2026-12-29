@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -89,15 +90,21 @@ export function useDraft<T extends Record<string, unknown>>(
   initial: Partial<T> = {},
 ) {
   const { register } = useDrafts();
-  const fresh = { key, edits: initial, confirmed: false };
+  const fresh = { key, edits: initial, baseline: saved, confirmed: false };
   const [state, set] = useState(fresh);
   // Reset before rendering the next record, even for in-place selectors.
   const record = state.key === key ? state : fresh;
   if (state.key !== key) set(fresh);
+  // A sibling save or assessment refresh can bring in newer data. Retain
+  // the original for each edit until the writer explicitly resolves it.
   const changes: Partial<T> = {};
+  const conflicts: Conflict[] = [];
   for (const field in record.edits) {
-    if (!equal(record.edits[field], saved[field]))
-      changes[field] = record.edits[field];
+    const mine = record.edits[field];
+    if (equal(mine, saved[field])) continue;
+    changes[field] = mine;
+    if (!equal(record.baseline[field], saved[field]))
+      conflicts.push({ field, mine, latest: saved[field] });
   }
   const dirty = Object.keys(changes).length > 0;
   useLayoutEffect(() => {
@@ -106,22 +113,96 @@ export function useDraft<T extends Record<string, unknown>>(
 
   function edit(fields: Partial<T>) {
     const edits = { ...changes, ...fields };
-    for (const field in fields)
+    const baseline = { ...record.baseline };
+    for (const field in fields) {
+      if (!Object.hasOwn(changes, field)) baseline[field] = saved[field];
       if (equal(fields[field], saved[field])) delete edits[field];
-    set({ key, edits, confirmed: false });
+    }
+    set({ key, edits, baseline, confirmed: false });
+  }
+  function resolve(field: string, keepMine: boolean) {
+    const edits = { ...changes };
+    if (!keepMine) delete edits[field];
+    const baseline = { ...record.baseline, [field]: saved[field] };
+    set({ key, edits, baseline, confirmed: false });
   }
   // Call only after the write and authoritative readback both succeed.
   function commit() {
-    set((old) => (old.key === key ? { key, edits: {}, confirmed: true } : old));
+    set((old) =>
+      old.key === key ? { ...old, edits: {}, confirmed: true } : old,
+    );
   }
   return {
     values: { ...saved, ...changes },
     changes,
+    conflicts,
+    resolve,
     dirty,
     edit,
     commit,
     confirmed: !dirty && record.confirmed,
   };
+}
+
+type Conflict = { field: string; mine: unknown; latest: unknown };
+export type ConflictState = {
+  conflicts: Conflict[];
+  resolve: (field: string, keepMine: boolean) => void;
+};
+export function DraftConflicts({
+  draft,
+  label,
+  busy,
+}: {
+  draft: ConflictState;
+  label: (field: string) => string;
+  busy: boolean;
+}) {
+  const first = draft.conflicts[0]?.field;
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!first) return;
+    panel.current?.focus({ preventScroll: true });
+    panel.current?.scrollIntoView({ block: "center" });
+  }, [first]);
+  if (!first) return null;
+  const describe = (v: unknown) =>
+    (Array.isArray(v) ? v.join("\n") : String(v ?? "")) || "Empty";
+  return (
+    <section className="draftConflict" role="alert" tabIndex={-1} ref={panel}>
+      <h2>Changed elsewhere</h2>
+      <p>Choose which version to keep. Save when you’re ready.</p>
+      {draft.conflicts.map(({ field, latest, mine }) => (
+        <div key={field} className="rule">
+          <strong>{label(field)}</strong>
+          <div className="grid pair">
+            <div>
+              <small>Saved elsewhere</small>
+              <p>{describe(latest)}</p>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => draft.resolve(field, false)}
+              >
+                Use saved
+              </button>
+            </div>
+            <div>
+              <small>Your draft</small>
+              <p>{describe(mine)}</p>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => draft.resolve(field, true)}
+              >
+                Keep my edit
+              </button>
+            </div>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
 }
 
 export function DraftStatus({

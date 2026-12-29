@@ -1,4 +1,4 @@
-import { DraftStatus } from "./Drafts";
+import { DraftStatus, DraftConflicts, type ConflictState } from "./Drafts";
 import { useState } from "react";
 import { Comparison, useReview } from "./AgentReview";
 import type { ReviewData } from "@/lib/review-options";
@@ -45,7 +45,7 @@ function Field({
   compare: boolean;
   q: Question;
   v: unknown;
-  change: (v: unknown) => void;
+  change: (v: unknown, part?: string) => void;
 }) {
   const { data } = useReview();
   if (q.type === "rating") {
@@ -71,9 +71,7 @@ function Field({
                   <select
                     aria-label={name}
                     value={scores[id] ?? ""}
-                    onChange={(e) =>
-                      change({ ...scores, [id]: Number(e.target.value) })
-                    }
+                    onChange={(e) => change(Number(e.target.value), id)}
                   >
                     <option disabled value="">
                       Rate 1 to 10
@@ -85,11 +83,19 @@ function Field({
                 </label>
                 <details>
                   <summary>{value ? "View context" : "Add context"}</summary>
+                  <p id={"sharing-" + q.id + id} className="muted">
+                    <strong>Shared note for {entry.year}</strong>
+                    <br />
+                    This note appears in every {entry.year} reflection for{" "}
+                    {name}, including earlier versions. Each score stays
+                    separate.
+                  </p>
                   <textarea
+                    aria-describedby={"sharing-" + q.id + id}
                     aria-label={name + " context"}
                     rows={3}
                     maxLength={4000}
-                    placeholder="What shaped this score?"
+                    placeholder="What shaped your year?"
                     value={value}
                     onChange={(e) =>
                       annotate({
@@ -126,15 +132,7 @@ function Field({
             {name}
             <input
               value={obj[name] ?? ""}
-              onChange={(e) => {
-                const next = { ...obj, [name]: e.target.value };
-                if (
-                  !next[name] &&
-                  !Object.hasOwn(entry.answers[q.id] ?? {}, name)
-                )
-                  delete next[name];
-                change(next);
-              }}
+              onChange={(e) => change(e.target.value, name)}
             />
           </label>
         ))}
@@ -161,6 +159,7 @@ export default function Editor({
   busy,
   draft,
   form,
+  labels,
   edit,
   notes,
   annotate,
@@ -171,7 +170,8 @@ export default function Editor({
   submit: (action: string, body: object) => void;
   busy: boolean;
   draft: Record<string, unknown>;
-  form: { dirty: boolean; confirmed: boolean };
+  form: ConflictState & { dirty: boolean; confirmed: boolean };
+  labels: Record<string, string>;
   edit: (key: string, value: unknown) => void;
 }) {
   const { data, model, refresh } = useReview();
@@ -210,6 +210,11 @@ export default function Editor({
       <h1>
         {entry.year} · {MODE_INFO[entry.mode].name}
       </h1>
+      <DraftConflicts
+        draft={form}
+        label={(field) => labels[field]}
+        busy={busy}
+      />
       <div className="segments">
         <button aria-pressed={!compare} onClick={() => toggle(false)}>
           Human mode
@@ -270,7 +275,7 @@ export default function Editor({
               <Field
                 {...{ q, entry, notes, annotate, compare }}
                 v={draft[q.id] ?? entry.answers[q.id]}
-                change={(v) => edit(q.id, v)}
+                change={(v, part) => edit(part ? q.id + ":" + part : q.id, v)}
               />
             </fieldset>
           </div>
@@ -323,7 +328,7 @@ export default function Editor({
           (action) => (
             <button
               key={action}
-              disabled={busy}
+              disabled={busy || !!form.conflicts.length}
               aria-describedby="editing-version"
               className={action === "save" ? "primary" : ""}
               onClick={() =>

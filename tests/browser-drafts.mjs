@@ -13,7 +13,9 @@ export async function verifyDrafts(page, width) {
   const pending = status("Unsaved changes");
   const reload = async () => {
     await page.reload();
-    await button("Start reflection").waitFor();
+    await page
+      .getByRole("button", { name: /^Resume (Quick|Just Ok)$/ })
+      .waitFor();
   };
   async function cancel(action, type = "confirm") {
     const dialog = page.waitForEvent("dialog");

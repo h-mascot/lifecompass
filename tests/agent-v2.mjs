@@ -739,6 +739,9 @@ test("one current version per owner and period across races, branches, imports, 
 });
 
 test("owner starts resume the populated period even across modes, blank imports and concurrent starts", async () => {
+  const agent = client(
+    await issue(owner, ["reviews:read", "reviews:write"], "Period checks"),
+  );
   const period = { year: 2034, period: "q1", mode: "quick" };
   const start = (mode = "quick") =>
     ownerRequest(owner, "reflections", { ...period, mode });
@@ -797,6 +800,9 @@ test("owner starts resume the populated period even across modes, blank imports 
 });
 
 test("journal merges by control, rejects overlapping drafts and rolls back an entire save or upgrade", async () => {
+  const agent = client(
+    await issue(owner, ["reviews:read", "context:read"], "Conflict checks"),
+  );
   const review = { year: 2035, period: "year_end", mode: "quick" };
   const { id } = await ownerRequest(owner, "reflections", review);
   const save = (answers, expected, status = 200, extra = {}) =>

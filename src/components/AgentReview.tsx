@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { api } from "@/lib/client";
+import { api, EditConflict } from "@/lib/client";
 import { display } from "@/lib/journal";
 import {
   sources,
@@ -7,7 +7,7 @@ import {
   type ReviewData,
   type Assessment,
 } from "@/lib/review-options";
-import { DraftStatus, useDraft, useDrafts } from "./Drafts";
+import { DraftConflicts, DraftStatus, useDraft, useDrafts } from "./Drafts";
 import { Icon } from "./Frame";
 
 type Reviews = {
@@ -51,7 +51,8 @@ export function ReviewProvider({
       await refresh();
       return true;
     } catch (e) {
-      say((e as Error).message);
+      if (e instanceof EditConflict) await reload();
+      else say((e as Error).message);
       return false;
     } finally {
       lock(false);
@@ -138,10 +139,23 @@ function EvidenceForm({
     <form
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await change("review-evidence", { year, source, ...form.values }))
+        if (form.conflicts.length) return;
+        if (
+          await change("review-evidence", {
+            year,
+            source,
+            ...form.values,
+            expected: current?.excerpt ?? "",
+          })
+        )
           form.commit();
       }}
     >
+      <DraftConflicts
+        draft={form}
+        label={() => sources[source] + " · " + year}
+        busy={busy}
+      />
       <label>
         Evidence for {sources[source]} in {year}
         <textarea
@@ -161,7 +175,9 @@ function EvidenceForm({
         you ask. Leave out private identifiers and your self-assessment.
       </p>
       <div className="row">
-        <button disabled={busy || year < 1 || year > 9999}>
+        <button
+          disabled={busy || !!form.conflicts.length || year < 1 || year > 9999}
+        >
           Save evidence
         </button>
         <DraftStatus
@@ -340,6 +356,13 @@ export function AgentPerformance({ year }: { year: number }) {
       </div>
       {!!selected.trim() && (
         <>
+          <DraftConflicts
+            draft={form}
+            label={(field) =>
+              performanceQuestions.find((q) => q.id === field)?.title ?? field
+            }
+            busy={busy}
+          />
           <fieldset disabled={busy} className="grid pair">
             {performanceQuestions.map((q) => {
               const human = form.values[q.id] ?? "";
@@ -393,13 +416,19 @@ export function AgentPerformance({ year }: { year: number }) {
           </fieldset>
           <button
             className="primary"
-            disabled={busy || !form.dirty}
+            disabled={busy || !form.dirty || !!form.conflicts.length}
             onClick={async () => {
               if (
                 await change("agent-review", {
                   year,
                   agent_name: name,
                   answers: form.changes,
+                  expected: Object.fromEntries(
+                    Object.keys(form.changes).map((k) => [
+                      k,
+                      current?.answers[k],
+                    ]),
+                  ),
                 })
               ) {
                 select(name);

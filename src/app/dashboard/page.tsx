@@ -1,14 +1,9 @@
 "use client";
-import {
-  DraftProvider,
-  useDrafts,
-  useDraft,
-  exitAfterLogout,
-} from "@/components/Drafts";
+import { DraftProvider, useDrafts, exitAfterLogout } from "@/components/Drafts";
 import { ReviewProvider } from "@/components/AgentReview";
 import type { ReviewData } from "@/lib/review-options";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/client";
+import { api, EditConflict } from "@/lib/client";
 import {
   display,
   entries,
@@ -34,42 +29,7 @@ function highlight(value: string, q: string) {
 import { Frame, mainTabs } from "@/components/Frame";
 import Compass from "@/components/Compass";
 import type { State } from "@/lib/plan";
-// Keep patches sparse so saving an answer cannot replace untouched legacy
-// values or unrelated rating notes refreshed by another editor.
-function useJournalDraft(entry?: Entry, reviews?: ReviewData) {
-  const saved: Record<string, unknown> = {};
-  for (const q of QUESTIONS) {
-    const v = entry?.answers[q.id];
-    saved[q.id] =
-      q.type === "list"
-        ? display(v).split("\n")
-        : (v ?? (q.type === "rating" || q.type === "calendar" ? {} : ""));
-  }
-  const contextKey = (q: string, area: string) => "context:" + q + ":" + area;
-  for (const n of reviews?.contexts ?? []) {
-    if (n.year === entry?.year)
-      saved[contextKey(n.question_id, n.area_id)] = n.context;
-  }
-  const form = useDraft("journal:" + (entry?.id ?? ""), saved);
-  const answers: Record<string, unknown> = {};
-  const notes: ReviewData["contexts"] = [];
-  for (const [field, value] of Object.entries(form.changes)) {
-    if (field.startsWith("context:") && entry) {
-      const [, question_id, area_id] = field.split(":");
-      notes.push({
-        year: entry.year,
-        question_id,
-        area_id,
-        context: String(value),
-      });
-    } else answers[field] = value;
-  }
-  function annotate(note: ReviewData["contexts"][number]) {
-    const key = contextKey(note.question_id, note.area_id);
-    form.edit({ [key]: note.context || (saved[key] == null ? undefined : "") });
-  }
-  return { form, answers, notes, annotate };
-}
+import { useJournalDraft } from "@/components/useJournalDraft";
 
 export default function Dashboard() {
   return (
@@ -96,6 +56,8 @@ function Workspace() {
     answers: draft,
     notes,
     annotate,
+    expected,
+    labels,
   } = useJournalDraft(entry, reviewData);
   const { mayLeave } = useDrafts();
   async function refresh() {
@@ -143,6 +105,10 @@ function Workspace() {
     go("Write");
   }
   async function submit(action: string, body: object | string) {
+    if (form.conflicts.length) {
+      document.querySelector<HTMLElement>(".draftConflict")?.focus();
+      return;
+    }
     if (
       action === "upgrade" &&
       !entry?.successor_id &&
@@ -173,10 +139,9 @@ function Workspace() {
       }
       if (
         (action === "save" || action === "upgrade") &&
-        notes.length &&
         typeof body !== "string"
       )
-        body = { ...body, contexts: notes };
+        body = { ...body, expected, contexts: notes };
       const result = await api(action, body);
       if (action === "logout") {
         exitAfterLogout();
@@ -211,7 +176,18 @@ function Workspace() {
       else open(result.id);
       return true;
     } catch (e) {
-      say(String(e));
+      if (e instanceof EditConflict && entry && data) {
+        try {
+          const [journal, reviews] = await Promise.all([
+            api("journal"),
+            api("review-data"),
+          ]);
+          set({ ...journal, coaching_records: data.coaching_records });
+          setReviewData(reviews);
+        } catch {
+          say(e.message + " Could not load the saved version. Try again.");
+        }
+      } else say((e as Error).message);
     } finally {
       lock(false);
     }
@@ -223,30 +199,6 @@ function Workspace() {
   const rows = all.filter((r) => r.is_current);
   const emptyInsights = tab === "Insights" && !rows.length;
   const years = Array.from(new Set(all.map((r) => r.year))).reverse();
-  const filters = (
-    <>
-      <select
-        name="period"
-        aria-label="Period"
-        defaultValue={tab === "Search" ? "" : "year_end"}
-      >
-        {tab === "Search" && <option value="">Every period</option>}
-        {Object.entries(PERIOD_INFO).map(([key, p]) => (
-          <option key={key} value={key}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-      <select name="mode" aria-label="Mode">
-        {tab === "Search" && <option value="">Every mode</option>}
-        {Object.entries(MODE_INFO).map(([key, p]) => (
-          <option key={key} value={key}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-    </>
-  );
   return (
     <ReviewProvider
       data={reviewData}
@@ -295,30 +247,14 @@ function Workspace() {
           </>
         )}
         {(tab === "Timeline" || tab === "Today" || emptyInsights) && (
-          <form
-            className="row panel"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!mayLeave()) return;
-              submit(
-                "reflections",
-                Object.fromEntries(new FormData(e.currentTarget)),
-              );
+          <StartReflection
+            key={tab}
+            rows={rows}
+            busy={busy}
+            start={(values) => {
+              if (mayLeave()) void submit("reflections", values);
             }}
-          >
-            <input
-              name="year"
-              aria-label="Year"
-              type="number"
-              min="1"
-              required
-              defaultValue={new Date().getFullYear()}
-            />
-            {filters}
-            <button className="primary" disabled={busy}>
-              Start reflection
-            </button>
-          </form>
+          />
         )}
         {tab === "Timeline" && (
           <>
@@ -394,6 +330,7 @@ function Workspace() {
               edit: (key: string, value: unknown) =>
                 form.edit({ [key]: value }),
               form,
+              labels,
               notes,
               annotate,
             }}
@@ -443,7 +380,7 @@ function Workspace() {
                   <option key={y}>{y}</option>
                 ))}
               </select>
-              {filters}
+              <ReflectionFilters search />
               <button disabled={busy} className="primary">
                 Find
               </button>
@@ -572,5 +509,91 @@ function Workspace() {
         )}
       </Frame>
     </ReviewProvider>
+  );
+}
+
+function ReflectionFilters({
+  search = false,
+  onPeriod,
+  current,
+}: {
+  search?: boolean;
+  onPeriod?: (period: string) => void;
+  current?: Entry;
+}) {
+  return (
+    <>
+      <select
+        name="period"
+        aria-label="Period"
+        onChange={(e) => onPeriod?.(e.target.value)}
+        defaultValue={search ? "" : "year_end"}
+      >
+        {search && <option value="">Every period</option>}
+        {Object.entries(PERIOD_INFO).map(([key, p]) => (
+          <option key={key} value={key}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      {current ? (
+        <>
+          <input type="hidden" name="mode" value={current.mode} />
+          <span className="muted">
+            {reflectionProgress(current.mode, current.answers).label}
+          </span>
+        </>
+      ) : (
+        <select name="mode" aria-label="Mode">
+          {search && <option value="">Every mode</option>}
+          {Object.entries(MODE_INFO).map(([key, p]) => (
+            <option key={key} value={key}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </>
+  );
+}
+
+function StartReflection({
+  rows,
+  busy,
+  start,
+}: {
+  rows: Entry[];
+  busy: boolean;
+  start: (values: object) => void;
+}) {
+  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [period, setPeriod] = useState("year_end");
+  const current = rows.find(
+    (r) => r.year === Number(year) && r.period === period,
+  );
+  return (
+    <form
+      className="row panel"
+      onSubmit={(e) => {
+        e.preventDefault();
+        start(Object.fromEntries(new FormData(e.currentTarget)));
+      }}
+    >
+      <input
+        name="year"
+        aria-label="Year"
+        type="number"
+        min="1"
+        required
+        value={year}
+        onChange={(e) => setYear(e.target.value)}
+      />
+      <ReflectionFilters onPeriod={setPeriod} current={current} />
+      <button className="primary" disabled={busy}>
+        {current
+          ? "Resume " + MODE_INFO[current.mode].name
+          : "Start reflection"}
+      </button>
+    </form>
   );
 }
