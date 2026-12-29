@@ -78,7 +78,7 @@ export function journal(db: PoolClient, user: string) {
     for (const table of names) {
       result[table] = (
         await query(
-          `select extra || (to_jsonb(t)-'extra'-'user_id'-'search_vector') as item from ${table} t where user_id=$1 order by ${order[table]}`,
+          `select extra || (to_jsonb(t)-'extra'-'user_id'-'search_vector') as item from ${table === "reflections" ? "reflection_versions" : table} t where user_id=$1 order by ${order[table]}`,
         )
       ).rows.map((r) => r.item);
     }
@@ -94,7 +94,11 @@ export function journal(db: PoolClient, user: string) {
           Object.entries(row).filter(
             ([k]) =>
               !fields.includes(k) &&
-              !["user_id", "search_vector", "extra"].includes(k),
+              !["user_id", "search_vector", "extra"].includes(k) &&
+              !(
+                table === "reflections" &&
+                ["is_current", "version_number", "successor_id"].includes(k)
+              ),
           ),
         );
         const values = fields.map((f) =>
@@ -155,9 +159,9 @@ on conflict (user_id${keys[table].map((k) => "," + k).join("")}) do update set $
   async function search(params: URLSearchParams) {
     return (
       await query(
-        `select reflection_id,question_id,value,year,period,mode from responses a join reflections r on r.user_id=a.user_id and r.id=a.reflection_id
+        `select reflection_id,question_id,value,year,period,mode,is_current,version_number from responses a join reflection_versions r on r.user_id=a.user_id and r.id=a.reflection_id
 where a.user_id=$1 and r.user_id=$1 and search_vector @@ plainto_tsquery('simple',$2)
-and ($3::int is null or year=$3) and ($4::text is null or period=$4) and ($5::text is null or mode=$5) order by year desc`,
+and ($3::int is null or year=$3) and ($4::text is null or period=$4) and ($5::text is null or mode=$5) order by year desc,period,is_current desc,version_number desc,question_id`,
         params.get("q"),
         params.get("year") || null,
         params.get("period") || null,
@@ -206,6 +210,15 @@ and ($3::int is null or year=$3) and ($4::text is null or period=$4) and ($5::te
         (source.mode === "ok" && b.mode === "deep")
       ))
         throw new Failure(400, "Invalid upgrade");
+      // The parent is already locked. Use a fresh READ COMMITTED snapshot
+      // after that lock so a concurrent upgrade is visible before copying.
+      const { successor_id } = (
+        await query(
+          "select successor_id from reflection_versions where user_id=$1 and id=$2",
+          b.id,
+        )
+      ).rows[0];
+      if (successor_id != null) return { id: successor_id, reused: true };
       const copy = (
         await query(
           `insert into reflections(user_id,year,period,period_label,mode,started_at,upgraded_from)

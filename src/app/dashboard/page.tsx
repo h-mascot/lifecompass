@@ -172,8 +172,7 @@ export default function Dashboard() {
   const all = entries(data);
   const printable =
     tab === "Print" ? all.filter((r) => hasContent(r.answers)) : [];
-  const previous = new Set(all.map((r) => r.upgraded_from));
-  const rows = all.filter((r) => !previous.has(r.id));
+  const rows = all.filter((r) => r.is_current);
   const emptyInsights = tab === "Insights" && !rows.length;
   const entry = all.find((r) => r.id === id);
   const years = Array.from(new Set(all.map((r) => r.year))).reverse();
@@ -314,8 +313,8 @@ export default function Dashboard() {
                             · {r.mode}
                           </span>
                           <span className="muted">
-                            {previous.has(r.id)
-                              ? "Earlier version"
+                            {!r.is_current
+                              ? "Earlier version · " + r.version_number
                               : r.completed
                                 ? "Complete"
                                 : reflectionProgress(r.mode, r.answers).label}
@@ -343,7 +342,6 @@ export default function Dashboard() {
         {tab === "Write" && entry && (
           <Editor
             key={id}
-            earlier={previous.has(id)}
             {...{
               entry,
               rows,
@@ -427,10 +425,7 @@ export default function Dashboard() {
                   className="entry searchHit"
                   onClick={() => open(match.id, a.question_id)}
                 >
-                  <ReflectionVersion
-                    entry={match}
-                    earlier={previous.has(match.id)}
-                  />
+                  <ReflectionVersion entry={match} />
                   <strong>
                     {question?.title || a.question_id.replaceAll("_", " ")}
                   </strong>

@@ -283,6 +283,8 @@ async function handle(
     }
     if (["save", "upgrade", "reflections"].includes(action)) {
       const body = JSON.parse(raw);
+      const result = await api.write(action, body);
+      if (result.reused) return json(result);
       if (body.contexts !== undefined) {
         if (
           !["save", "upgrade"].includes(action) ||
@@ -299,7 +301,7 @@ async function handle(
         for (const item of body.contexts)
           await putContext(db, uid, { ...item, year: entry.year });
       }
-      return json(await api.write(action, body));
+      return json(result);
     }
   } else if (req.method === "DELETE" && action === "reflections")
     return json(await api.write("delete", JSON.parse(raw)));

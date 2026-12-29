@@ -15,20 +15,17 @@ import {
   Question,
 } from "@/lib/types";
 
-export function ReflectionVersion({
-  entry,
-  earlier,
-}: {
-  entry: Entry;
-  earlier: boolean;
-}) {
+export function ReflectionVersion({ entry }: { entry: Entry }) {
   return (
     <span className="reflectionVersion">
       <span>
         {entry.year} · {PERIOD_INFO[entry.period].name}
       </span>
-      <strong className={earlier ? "earlier" : ""}>
-        {MODE_INFO[entry.mode].name} · {earlier ? "Earlier" : "Current"} version
+      <strong className={entry.is_current ? "" : "earlier"}>
+        {MODE_INFO[entry.mode].name} ·{" "}
+        {entry.is_current
+          ? "Current version"
+          : "Earlier version · " + entry.version_number}
       </strong>
     </span>
   );
@@ -149,7 +146,6 @@ function Field({
 }
 export default function Editor({
   entry,
-  earlier,
   rows,
   focus,
   submit,
@@ -160,7 +156,6 @@ export default function Editor({
   annotate,
 }: Annotations & {
   entry: Entry;
-  earlier: boolean;
   rows: Entry[];
   focus: string;
   submit: (action: string, body: object) => void;
@@ -310,7 +305,7 @@ export default function Editor({
         ))}
       <div className="bar row">
         <div id="editing-version">
-          <ReflectionVersion entry={entry} earlier={earlier} />
+          <ReflectionVersion entry={entry} />
         </div>
         {["save", ...(entry.mode === "deep" ? [] : ["upgrade"]), "finish"].map(
           (action) => (

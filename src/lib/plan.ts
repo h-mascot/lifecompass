@@ -90,10 +90,9 @@ export const emptyPlan = (): Plan => ({
 });
 
 export function journalAnswers(journal: Journal, includePrevious = false) {
-  const prior = new Set(journal.reflections.map((r) => r.upgraded_from));
   const latest = new Map(
     journal.reflections
-      .filter((r) => includePrevious || !prior.has(r.id))
+      .filter((r) => includePrevious || r.is_current)
       .map((r) => [r.id, r]),
   );
   return journal.responses

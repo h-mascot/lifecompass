@@ -9,6 +9,9 @@ export type Entry = {
   mode: Mode;
   answers: Record<string, unknown>;
   upgraded_from?: string;
+  is_current: boolean;
+  successor_id: string | null;
+  version_number: number;
   progress: number;
   completed: boolean;
 };

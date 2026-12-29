@@ -83,9 +83,11 @@ export async function importContexts(
   if (extras.length) {
     if (!writeLists) throw new Failure(403, "Requires reviews:write for lists");
     const { rows } = await db.query(
-      `select id,mode from reflections r where user_id=$1 and year=$2
-    and (($3::text is not null and id=$3) or ($3 is null and period='year_end' and not exists
-      (select 1 from reflections n where n.user_id=$1 and n.upgraded_from=r.id))) for update`,
+      `select r.id,r.mode from reflections r
+       join reflection_versions v using(user_id,id)
+       where r.user_id=$1 and r.year=$2 and
+         (r.id=$3 or ($3::text is null and r.period='year_end' and v.is_current))
+       for update of r`,
       [uid, year, review_id],
     );
     if (rows.length !== 1)

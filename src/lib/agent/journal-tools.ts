@@ -16,8 +16,7 @@ export const journalTools = [
       const all = entries(
         (await journal(db, user_id).read()) as unknown as Journal,
       );
-      const earlier = new Set(all.map((r) => r.upgraded_from));
-      const rows = all.filter((r) => !earlier.has(r.id));
+      const rows = all.filter((r) => r.is_current);
       return { ratings: ratings(rows, year), ...analyze(rows, year) };
     },
   ),
@@ -37,7 +36,7 @@ export const journalTools = [
   tool(
     "upgrade_review",
     "reviews:write",
-    "Copy a quick or standard review to the next mode.",
+    "Open the existing next mode or copy the review once.",
     z.strictObject({ review_id: reviewId, mode: z.enum(["ok", "deep"]) }),
     async ({ db, user_id, targets }, { review_id, mode }) => {
       const result = await journal(db, user_id).write("upgrade", {

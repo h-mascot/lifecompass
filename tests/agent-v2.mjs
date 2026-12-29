@@ -619,3 +619,121 @@ test("only the owner can recover plan and context replacements, including import
   ])
     assert.ok(!("value_history" in archive));
 });
+
+test("one current version per owner and period across races, branches, imports, search and insights", async () => {
+  const m = client(await issue(owner, scopes, "Version checks"));
+  const year = 2038;
+  const root = { year, period: "year_end", mode: "quick", id: "original" };
+  const common = {
+    word_of_year: "Citrine",
+    accomplishments: ["Made breakfast", "Made   BREAKFAST"],
+  };
+  for (const user of [owner, other]) {
+    await ownerRequest(user, "import", {
+      reflections: [{ ...root, responses: common }],
+    });
+  }
+  const upgrade = () =>
+    m.ok("upgrade_review", { review_id: root.id, mode: "ok" });
+  const api = (body = {}) =>
+    ownerRequest(owner, "upgrade", { id: root.id, mode: "ok", ...body });
+  const results = await Promise.all([api(), upgrade(), api(), upgrade()]);
+  const id = results[0].id;
+  assert.equal(new Set(results.map((r) => r.id)).size, 1);
+  assert.equal(results.filter((r) => r.reused).length, 3);
+  assert.equal(
+    (
+      await api({
+        answers: { word_of_year: "Discarded" },
+        contexts: [{ ...key, year, context: "Discarded" }],
+      })
+    ).id,
+    id,
+  );
+  assert.equal((await m.ok("get_rating_context", { year })).contexts.length, 0);
+  const list = async () =>
+    (await m.ok("list_reviews")).reviews.filter((r) => r.year === year);
+  assert.equal((await list()).length, 2);
+  const twin = {
+    year,
+    period: root.period,
+    mode: "ok",
+    upgraded_from: root.id,
+    created_at: "2040-01-01T00:00:00Z",
+    is_current: false,
+    version_number: -8,
+    responses: common,
+  };
+  await ownerRequest(owner, "import", {
+    reflections: [
+      { ...twin, id: "copy1" },
+      { ...twin, id: "copy2" },
+      { ...root, id: "mid", period: "mid_year", responses: common },
+    ],
+  });
+  const current = (rows) =>
+    rows
+      .filter((r) => r.is_current)
+      .map((r) => r.id ?? r.reflection_id)
+      .sort();
+  const all = await list();
+  assert.equal(all.length, 5);
+  assert.deepEqual(current(all), ["copy2", "mid"]);
+  assert.equal((await upgrade()).id, "copy2");
+  assert.equal((await api()).id, "copy2");
+  await ownerRequest(owner, "save", {
+    id: "copy1",
+    answers: { accomplishments: ["Earlier branch"] },
+  });
+  const query = { q: "Citrine", year };
+  for (const matches of [
+    (await m.ok("search_answers", query)).matches,
+    await ownerRequest(owner, "search?" + new URLSearchParams(query)),
+  ]) {
+    assert.equal(matches.length, 5);
+    assert.deepEqual(current(matches), current(all));
+    assert.equal(
+      new Set(
+        matches
+          .filter((r) => r.period === root.period)
+          .map((r) => r.version_number),
+      ).size,
+      4,
+    );
+  }
+  const { outcomes } = await m.ok("get_insights", { year });
+  assert.deepEqual(
+    outcomes.map((o) => o.text),
+    ["Made breakfast"],
+  );
+  await m.ok("import_rating_context", {
+    year,
+    data: { accomplishments_extra: ["First swim"] },
+  });
+  const copy = async (id) =>
+    (await m.ok("get_review", { review_id: id })).review.answers;
+  assert.deepEqual((await copy("copy2")).accomplishments, [
+    ...common.accomplishments,
+    "First swim",
+  ]);
+  assert.deepEqual(await copy(id), common);
+  assert.deepEqual((await copy("copy1")).accomplishments, ["Earlier branch"]);
+  const deep = await m.ok("upgrade_review", {
+    review_id: "copy2",
+    mode: "deep",
+  });
+  assert.equal((await upgrade()).id, "copy2");
+  assert.equal((await api()).id, "copy2");
+  assert.equal(
+    (await ownerRequest(owner, "upgrade", { id: "copy2", mode: "deep" })).id,
+    deep.id,
+  );
+  const theirs = await ownerRequest(other, "journal");
+  assert.deepEqual(current(theirs.reflections.filter((r) => r.year === year)), [
+    root.id,
+  ]);
+  assert.equal(
+    theirs.reflections.find((r) => r.id === root.id).successor_id,
+    null,
+  );
+});
