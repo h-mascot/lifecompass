@@ -87,7 +87,6 @@ export function Reviews({
           );
         })}
       </div>
-      {yearly && <AgentPerformance year={Number(year)} key={year} />}
       <div className="spread">
         <div>
           <section className="panel">
@@ -194,6 +193,7 @@ export function Reviews({
           )}
         </section>
       </div>
+      {yearly && <AgentPerformance year={Number(year)} key={year} />}
     </>
   );
 }

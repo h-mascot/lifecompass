@@ -234,6 +234,7 @@ try {
         "performance",
         page.getByRole("heading", { name: "How did your agents perform?" }),
       );
+      await snap("performance-detail", field("Reliability").locator(".."));
       await click("Coach");
       await text("Keep Wednesday free").waitFor();
       await snap(
@@ -243,6 +244,10 @@ try {
       await click("Settings");
       await click("Disable Company performance");
       await button("Enable Company performance").waitFor();
+      await snap(
+        "withdrawn",
+        page.getByRole("heading", { name: "Evidence sources" }),
+      );
       await assessor.denied(
         "submit_assessment",
         { ...rating, area_id: "personal_growth" },

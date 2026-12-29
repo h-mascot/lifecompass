@@ -223,7 +223,13 @@ export default function Editor({
             <p>{q.prompt}</p>
             {q.type === "list" && (
               <p className="muted">
-                One item per line · Up to {q.listCount} items
+                One item per line ·{" "}
+                {Array.isArray(draft[q.id] ?? entry.answers[q.id])
+                  ? ((draft[q.id] ?? entry.answers[q.id]) as string[]).filter(
+                      (s) => String(s).trim(),
+                    ).length
+                  : 0}{" "}
+                of {q.listCount} items
               </p>
             )}
             <fieldset disabled={busy}>

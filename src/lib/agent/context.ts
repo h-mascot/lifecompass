@@ -104,7 +104,12 @@ export async function importContexts(
           [uid, id, q],
         )
       ).rows[0];
-      const items: unknown = old ? old.value : [];
+      const items: unknown =
+        typeof old?.value === "string"
+          ? old.value.split(/\r?\n/)
+          : old
+            ? old.value
+            : [];
       if (!Array.isArray(items) || items.some((t) => typeof t !== "string"))
         throw new Failure(409, "Review the existing list first");
       const seen = new Set(items.map((s) => s.trim()));

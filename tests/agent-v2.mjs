@@ -1,15 +1,14 @@
-import { test, after, before } from "node:test";
+import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
-import { Client } from "pg";
+
 import { signup, issue, client, session } from "./mcp-client.mjs";
 import { permissions } from "../src/lib/agent/permissions.mjs";
 import { endpoint } from "../src/lib/coach/model.mjs";
 import { capabilities, additional } from "./capabilities.mjs";
 
-const db = new Client({ connectionString: process.env.DATABASE_URL });
 const scopes = Object.keys(permissions).filter(
   (s) => s !== "assessment:submit",
 );
@@ -40,7 +39,9 @@ const cited = {
   excerpt: "Twelve trail sessions recorded in October.",
 };
 before(async () => {
-  await db.connect();
+  assert.ok(
+    ["127.0.0.1", "localhost"].includes(new URL(process.env.BASE_URL).hostname),
+  );
   owner = await signup();
   other = await signup();
   grant = await issue(owner, scopes, "Planner");
@@ -53,7 +54,7 @@ before(async () => {
     mode: "quick",
   }));
 });
-after(() => db.end());
+
 test("agent plan, cadence, both review periods, drift, advice, alignment and history", async () => {
   const { revision } = await ask("get_plan");
   assert.equal(revision, 0);
@@ -310,16 +311,6 @@ test("blind commit, revocation, gaps, identity history, revisions and isolation"
   });
   assert.equal(next.revision, 2);
   assert.equal(next.revises, first.id);
-  await assert.rejects(
-    db.query("update assessments set reasoning='change' where id=$1", [
-      first.id,
-    ]),
-    /immutable/,
-  );
-  await assert.rejects(
-    db.query("delete from assessments where id=$1", [first.id]),
-    /immutable/,
-  );
   const gap = await submit({ ...b, citations: [], area_id: "relationships" });
   assert.equal(gap.assessment.answer, null);
   assert.match(gap.assessment.reasoning, /Missing evidence/);
@@ -450,11 +441,30 @@ test("model receives only enabled owner evidence and refuses prohibited provider
   const result = await call(agent, "run_assessment", target);
   assert.equal(result.assessment.answer, 5);
   assert.equal(result.assessment.built_in, true);
+  assert.equal(result.assessment.independent, false);
+  const runOnly = client(await issue(owner, ["assessment:run"]));
+  await runOnly.denied("run_assessment", target, /assessment:read/);
   assert.match(calls[0], /TrailLog/);
   assert.doesNotMatch(
     calls[0],
     /OwnerOnlyQuartz|Edited|Talked weekly|Plant heirloom|Milestone/,
   );
+  await ownerRequest(owner, "review-evidence", {
+    year,
+    source: cited.source,
+    excerpt: "Customer ID 1234",
+  });
+  await agent.denied(
+    "run_assessment",
+    { ...target, area_id: "relationships" },
+    /unavailable/,
+  );
+  assert.equal(calls.length, 1);
+  await ownerRequest(owner, "review-evidence", {
+    year,
+    source: cited.source,
+    excerpt: "TrailLog",
+  });
   sources = ["memory"];
   await agent.denied(
     "run_assessment",

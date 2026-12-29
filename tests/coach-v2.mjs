@@ -94,6 +94,7 @@ test("disabled, incomplete or unsupported model configurations never invoke fetc
     { COACH_API_KEY: "" },
     { COACH_MODEL: "" },
     { COACH_MODEL: "vendor:latest" },
+    { COACH_BASE_URL: "https://api.z.ai/v1" },
     { COACH_MODEL: "GLM-4" },
     { COACH_MODEL: "MiniMax-test" },
   ]) {
@@ -215,4 +216,14 @@ test("adopting quarter tags after parent tags is ambiguous, not a stall or autom
   assert.ok(
     signals(h).drift.some((d) => d.targetId === "q" && d.kind === "stalled"),
   );
+});
+
+test("customer identifiers stay local even after opting in", async (t) => {
+  const transport = t.mock.method(globalThis, "fetch", () => {
+    throw Error("unexpected model request");
+  });
+  const h = history();
+  h.days.at(-1).note = "Customer ID 9981";
+  assert.equal((await evaluate(h, { env, optIn: true })).mode, "fallback");
+  assert.equal(transport.mock.callCount(), 0);
 });

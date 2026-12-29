@@ -31,6 +31,17 @@ export function ReviewProvider({
 }) {
   const [busy, lock] = useState(false);
   const [error, say] = useState("");
+  async function reload() {
+    say("");
+    lock(true);
+    try {
+      await refresh();
+    } catch (e) {
+      say((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
   async function change(path: string, body: object) {
     say("");
     lock(true);
@@ -46,7 +57,9 @@ export function ReviewProvider({
     }
   }
   return (
-    <ReviewContext.Provider value={{ data, model, busy, refresh, change }}>
+    <ReviewContext.Provider
+      value={{ data, model, busy, refresh: reload, change }}
+    >
       {error && (
         <p role="alert" className="status">
           {error} <button onClick={() => say("")}>Close</button>
@@ -251,7 +264,13 @@ export function AgentPerformance({ year }: { year: number }) {
   const [message, say] = useState("");
   const current = reviews.find((r) => r.agent_name === selected);
   const [draft, edit] = useState<Record<string, string | number>>({});
-  const open = (name: string) => {
+  const open = (name: string, saved = false) => {
+    if (
+      !saved &&
+      Object.keys(draft).length &&
+      !window.confirm("Discard unsaved agent answers?")
+    )
+      return;
     select(name);
     edit({});
     say("");
@@ -278,6 +297,7 @@ export function AgentPerformance({ year }: { year: number }) {
           <button
             className="entry"
             key={r.agent_name}
+            disabled={busy}
             aria-pressed={selected === r.agent_name}
             onClick={() => open(r.agent_name)}
           >
@@ -292,6 +312,7 @@ export function AgentPerformance({ year }: { year: number }) {
         <label>
           Agent to review
           <input
+            disabled={busy}
             value={selected}
             maxLength={80}
             placeholder="Agent name"
@@ -301,7 +322,7 @@ export function AgentPerformance({ year }: { year: number }) {
       </div>
       {!!selected.trim() && (
         <>
-          <div className="grid pair">
+          <fieldset disabled={busy} className="grid pair">
             {performanceQuestions.map((q) => {
               const human = draft[q.id] ?? current?.answers[q.id] ?? "";
               return (
@@ -345,7 +366,7 @@ export function AgentPerformance({ year }: { year: number }) {
                 </div>
               );
             })}
-          </div>
+          </fieldset>
           <button
             className="primary"
             disabled={busy || !Object.keys(draft).length}
@@ -357,7 +378,7 @@ export function AgentPerformance({ year }: { year: number }) {
                   answers: draft,
                 })
               ) {
-                open(selected.trim());
+                open(selected.trim(), true);
                 say("Agent review saved");
               }
             }}

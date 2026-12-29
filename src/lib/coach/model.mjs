@@ -15,6 +15,9 @@ export function endpoint(env = process.env) {
   try {
     const u = new URL(url);
     if (
+      /(^|\.)(z\.ai|bigmodel\.cn|minimax\.(io|chat|com))\.?$/i.test(
+        u.hostname,
+      ) ||
       u.username ||
       u.password ||
       u.search ||
@@ -249,7 +252,16 @@ export async function evaluate(
 }
 
 async function complete(config, instruction, data) {
-  if (Buffer.byteLength(JSON.stringify(data)) > 56000) throw Error();
+  const payload = JSON.stringify(data);
+  // Fail closed for identifiable customer material. Sources must still be
+  // curated before submission. Text matching cannot identify every individual.
+  if (
+    Buffer.byteLength(payload) > 56000 ||
+    /\b(customer|client|patient)[ _-]*(name|data|records?|id|number|email|address|phone|account|details?|transcript)\b|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i.test(
+      payload,
+    )
+  )
+    throw Error();
   const response = await fetch(config.url, {
     method: "POST",
     redirect: "error",
@@ -265,7 +277,7 @@ async function complete(config, instruction, data) {
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: instruction },
-        { role: "user", content: JSON.stringify(data) },
+        { role: "user", content: payload },
       ],
     }),
   });

@@ -46,10 +46,8 @@ const submission = z.strictObject({
   citations: z.array(citation).max(8),
 });
 type Submission = z.infer<typeof submission>;
-type Slot = z.infer<ReturnType<typeof slotSchema>>;
-function slotSchema() {
-  return z.strictObject(slot);
-}
+const slotSchema = z.strictObject(slot);
+type Slot = z.infer<typeof slotSchema>;
 const performanceInput = z.strictObject({
   year,
   agent_name: agentName,
@@ -282,7 +280,7 @@ export async function builtIn(
   body: unknown,
   independent = true,
 ) {
-  const b = parse(slotSchema(), body);
+  const b = parse(slotSchema, body);
   const q = await question(db, uid, b);
   const { optIn, configured } = await readPlan(db, uid, true);
   if (!optIn || !configured)
@@ -369,9 +367,9 @@ export const assessmentTools = [
   ),
   tool(
     "run_assessment",
-    "assessment:run",
+    ["assessment:run", "assessment:read"],
     "Ask the built-in coach using enabled owner evidence only.",
-    slotSchema(),
+    slotSchema,
     async ({ db, user_id, agent, id, targets }, b) => {
       const assessment = await builtIn(
         db,

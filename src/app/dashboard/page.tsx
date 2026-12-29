@@ -105,6 +105,22 @@ export default function Dashboard() {
     lock(true);
     say("");
     try {
+      if (action === "save" || action === "upgrade") {
+        for (const q of QUESTIONS) {
+          const value = draft[q.id];
+          if (
+            q.type === "list" &&
+            Array.isArray(value) &&
+            value.length > q.listCount!
+          )
+            throw Error(
+              q.title +
+                " accepts up to " +
+                q.listCount +
+                " lines. Your draft is still here.",
+            );
+        }
+      }
       if (
         (action === "save" || action === "upgrade") &&
         notes.length &&
