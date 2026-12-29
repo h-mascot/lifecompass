@@ -1,4 +1,5 @@
 "use client";
+import { DraftProvider, useDrafts, useDraft } from "@/components/Drafts";
 import { ReviewProvider } from "@/components/AgentReview";
 import type { ReviewData } from "@/lib/review-options";
 import { useEffect, useState } from "react";
@@ -9,6 +10,7 @@ import {
   hasContent,
   reflectionProgress,
   type Answer,
+  type Entry,
   type Journal,
 } from "@/lib/journal";
 import { MODE_INFO, PERIOD_INFO } from "@/lib/types";
@@ -27,7 +29,52 @@ function highlight(value: string, q: string) {
 import { Frame, mainTabs } from "@/components/Frame";
 import Compass from "@/components/Compass";
 import type { State } from "@/lib/plan";
+// Keep patches sparse so saving an answer cannot replace untouched legacy
+// values or unrelated rating notes refreshed by another editor.
+function useJournalDraft(entry?: Entry, reviews?: ReviewData) {
+  const saved: Record<string, unknown> = {};
+  for (const q of QUESTIONS) {
+    const v = entry?.answers[q.id];
+    saved[q.id] =
+      q.type === "list"
+        ? display(v).split("\n")
+        : (v ?? (q.type === "rating" || q.type === "calendar" ? {} : ""));
+  }
+  const contextKey = (q: string, area: string) => "context:" + q + ":" + area;
+  for (const n of reviews?.contexts ?? []) {
+    if (n.year === entry?.year)
+      saved[contextKey(n.question_id, n.area_id)] = n.context;
+  }
+  const form = useDraft("journal:" + (entry?.id ?? ""), saved);
+  const answers: Record<string, unknown> = {};
+  const notes: ReviewData["contexts"] = [];
+  for (const [field, value] of Object.entries(form.changes)) {
+    if (field.startsWith("context:") && entry) {
+      const [, question_id, area_id] = field.split(":");
+      notes.push({
+        year: entry.year,
+        question_id,
+        area_id,
+        context: String(value),
+      });
+    } else answers[field] = value;
+  }
+  function annotate(note: ReviewData["contexts"][number]) {
+    const key = contextKey(note.question_id, note.area_id);
+    form.edit({ [key]: note.context || (saved[key] == null ? undefined : "") });
+  }
+  return { form, answers, notes, annotate };
+}
+
 export default function Dashboard() {
+  return (
+    <DraftProvider>
+      <Workspace />
+    </DraftProvider>
+  );
+}
+
+function Workspace() {
   const [data, set] = useState<Journal>(),
     [tab, view] = useState("Today"),
     [historyDays, setHistoryDays] = useState(false),
@@ -36,46 +83,26 @@ export default function Dashboard() {
     [focus, point] = useState(""),
     [msg, say] = useState(""),
     [busy, lock] = useState(false);
-  const [draft, updateDraft] = useState<Record<string, unknown>>({});
   const [reviewData, setReviewData] = useState<ReviewData>();
-  const [notes, setNotes] = useState<ReviewData["contexts"]>([]);
+  const all = data ? entries(data) : [];
+  const entry = tab === "Write" ? all.find((r) => r.id === id) : undefined;
+  const {
+    form,
+    answers: draft,
+    notes,
+    annotate,
+  } = useJournalDraft(entry, reviewData);
+  const { mayLeave } = useDrafts();
   async function refresh() {
     setReviewData(await api("review-data"));
   }
-  function annotate(note: ReviewData["contexts"][number]) {
-    setNotes((old) => [
-      ...old.filter(
-        (n) => n.question_id !== note.question_id || n.area_id !== note.area_id,
-      ),
-      note,
-    ]);
-    say("Unsaved changes");
-  }
-  const dirty = Object.keys(draft).length > 0 || !!notes.length;
-  const [pending, setPending] = useState(false);
-  function discard() {
-    if (!pending) return true;
-    if (!window.confirm("Leave without saving your changes?")) return false;
-    setPending(false);
-    return true;
-  }
-  function edit(key: string, value: unknown) {
-    updateDraft((old) => ({ ...old, [key]: value }));
-    say("Unsaved changes");
-  }
-  useEffect(() => {
-    if (!dirty && !pending) return;
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = true;
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, pending]);
   async function leave(t: string) {
     if (t === tab) return;
-    if (!discard()) return;
-    if (dirty && !(await submit("save", { id, answers: draft }))) return;
+    if (entry && form.dirty) {
+      if (!mayLeave("journal:", "Save your changes and leave this reflection?"))
+        return;
+      if (!(await submit("save", { id, answers: draft }))) return;
+    } else if (!mayLeave()) return;
     if (t === "Sign out") await submit("logout", {});
     else go(t);
   }
@@ -141,16 +168,24 @@ export default function Dashboard() {
         location.replace("/auth");
         return;
       }
+      if (
+        result.reused &&
+        !mayLeave(
+          "journal:",
+          "Open the existing upgrade without saving your changes?",
+        )
+      )
+        return;
       const [j, records] = await Promise.all([
         api("journal"),
         api("coaching-records"),
         refresh(),
       ]);
       set({ ...j, coaching_records: records });
-      setNotes([]);
+
       if (action === "import") setState(await api("plan"));
       results(undefined);
-      updateDraft({});
+
       if (action === "import")
         say(
           result.inserted +
@@ -158,7 +193,7 @@ export default function Dashboard() {
             result.conflicts +
             " conflicts merged",
         );
-      else if (action === "save") say("Saved");
+      else if (action === "save") form.commit();
       else open(result.id);
       return true;
     } catch (e) {
@@ -169,12 +204,10 @@ export default function Dashboard() {
   }
   if (!data || !state || !reviewData)
     return <p role="status">{msg || "Opening your journal…"}</p>;
-  const all = entries(data);
   const printable =
     tab === "Print" ? all.filter((r) => hasContent(r.answers)) : [];
   const rows = all.filter((r) => r.is_current);
   const emptyInsights = tab === "Insights" && !rows.length;
-  const entry = all.find((r) => r.id === id);
   const years = Array.from(new Set(all.map((r) => r.year))).reverse();
   const filters = (
     <>
@@ -211,33 +244,19 @@ export default function Dashboard() {
           {msg}
         </p>
         {mainTabs.includes(tab) && (
-          <div
-            onChange={(event) => {
-              if (
-                tab !== "Today" &&
-                tab !== "Reviews" &&
-                (event.target as HTMLElement).closest("form")
-              )
-                setPending(true);
+          <Compass
+            {...{
+              state,
+              setState,
+              tab,
+              historyDays,
+              go,
+              journal: data,
+              busy,
+              lock,
+              say,
             }}
-          >
-            <Compass
-              {...{
-                state,
-                setState,
-                tab,
-                historyDays,
-                go,
-                journal: data,
-                busy,
-                lock,
-                say,
-                discard,
-                pending,
-                setPending,
-              }}
-            />
-          </div>
+          />
         )}
         {tab === "Settings" && <AgentSettings />}
         {tab === "Timeline" && (
@@ -266,7 +285,7 @@ export default function Dashboard() {
             className="row panel"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!discard()) return;
+              if (!mayLeave()) return;
               submit(
                 "reflections",
                 Object.fromEntries(new FormData(e.currentTarget)),
@@ -349,7 +368,9 @@ export default function Dashboard() {
               submit,
               busy,
               draft,
-              edit,
+              edit: (key: string, value: unknown) =>
+                form.edit({ [key]: value }),
+              form,
               notes,
               annotate,
             }}

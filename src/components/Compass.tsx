@@ -15,18 +15,16 @@ import {
   signals,
   credits,
 } from "@/lib/coach/signals.mjs";
+import { useDraft, useDrafts, DraftStatus } from "./Drafts";
 import { Icon } from "./Frame";
 import PlanEditor from "./PlanEditor";
 import { Reviews, History } from "./Reviews";
 import Coach from "./Coach";
 
-import { citations, fields, fmt, localDate, type Workspace } from "./workspace";
+import { citations, fmt, localDate, type Workspace } from "./workspace";
 type Props = Omit<Workspace, "today" | "save" | "cite"> & {
   tab: string;
   historyDays: boolean;
-  pending: boolean;
-  setPending: (flag: boolean) => void;
-  discard: () => boolean;
   setState: (state: State) => void;
   lock: (busy: boolean) => void;
   say: (msg: string) => void;
@@ -42,10 +40,8 @@ export default function Compass({
   busy,
   lock,
   say,
-  pending,
-  setPending,
-  discard,
 }: Props) {
+  const { pending, mayLeave: discard } = useDrafts();
   const [today, setToday] = useState(localDate);
   const [date, select] = useState(today);
   const [period, setPeriod] = useState(quarter(today));
@@ -73,7 +69,6 @@ export default function Compass({
     try {
       const next = await api("plan", { kind, value, revision: state.revision });
       setState(next);
-      if (kind !== "decision" && kind !== "consent") setPending(false);
       if (kind !== "decision") setAnalysis(undefined);
       say(message);
       return true;
@@ -95,7 +90,6 @@ export default function Compass({
       });
       if (response.state) {
         setState(response.state);
-        setPending(false);
       }
       setAnalysis(response.analysis);
       return true;
@@ -129,15 +123,13 @@ export default function Compass({
     go("Reviews");
   }
   if (tab === "Plan")
-    return <PlanEditor {...props} cancel={() => setPending(false)} />;
+    return <PlanEditor {...props} clearMessage={() => say("")} />;
   if (tab === "Reviews")
     return (
       <Reviews
         {...props}
         {...{
           period,
-          pending,
-          setPending,
           setPeriod: (p: string) => {
             if (!busy && period !== p && discard()) {
               say("");
@@ -158,8 +150,6 @@ export default function Compass({
       {...props}
       {...{
         date,
-        pending,
-        setPending,
         select: (d: string) => {
           if (!busy && date !== d && discard()) {
             say("");
@@ -178,8 +168,6 @@ function Today({
   go,
   today,
   date,
-  pending,
-  setPending,
   select,
   save,
   busy,
@@ -188,8 +176,6 @@ function Today({
   review,
 }: Workspace & {
   date: string;
-  pending: boolean;
-  setPending: (flag: boolean) => void;
   select: (d: string) => void;
   findings: Findings;
   review: (p: string) => void;
@@ -200,8 +186,12 @@ function Today({
     (d) => d.date >= offset(today, -6) && d.date <= today,
   );
   const log = days.find((d) => d.date === date);
-  // Reload the server's trimmed text only after this form saves successfully.
-  const [saves, setSaves] = useState(0);
+  const form = useDraft("day:" + date, {
+    did: log?.did ?? "",
+    note: log?.note ?? "",
+    goalIds: [...(log?.goalIds ?? [])].sort(),
+  });
+  const { values, edit } = form;
   const goals = plan.goals.filter((g) => active(g, date));
   const entries = journalAnswers(journal);
   const prior =
@@ -313,39 +303,29 @@ function Today({
             })}
           </div>
           <form
-            onChange={(e) => {
-              const data = new FormData(e.currentTarget);
-              const selected = data.getAll("goal");
-              const saved = log?.goalIds ?? [];
-              setPending(
-                data.get("did") !== (log?.did ?? "") ||
-                  data.get("note") !== (log?.note ?? "") ||
-                  selected.length !== saved.length ||
-                  saved.some((id) => !selected.includes(id)),
-              );
-            }}
-            onSubmit={async (e) => {
-              const goalIds = new FormData(e.currentTarget).getAll("goal");
-              const { did, note } = fields(e);
-              const ok = await save(
-                "day",
-                { date, did, note, goalIds, energy: log?.energy ?? null },
-                "",
-              );
-              if (ok) setSaves((n) => n + 1);
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (
+                await save(
+                  "day",
+                  { date, ...values, energy: log?.energy ?? null },
+                  "",
+                )
+              )
+                form.commit();
             }}
           >
             <fieldset disabled={busy}>
               <label>
                 What did you do?
                 <textarea
-                  key={saves}
                   name="did"
                   required
                   rows={2}
                   maxLength={1000}
                   placeholder="One thing you want to remember"
-                  defaultValue={log?.did}
+                  value={values.did}
+                  onChange={(e) => edit({ did: e.target.value })}
                 />
               </label>
               {goals.length > 0 && (
@@ -360,7 +340,14 @@ function Today({
                             type="checkbox"
                             name="goal"
                             value={g.id}
-                            defaultChecked={log?.goalIds.includes(g.id)}
+                            checked={values.goalIds.includes(g.id)}
+                            onChange={(e) =>
+                              edit({
+                                goalIds: e.target.checked
+                                  ? [...values.goalIds, g.id].sort()
+                                  : values.goalIds.filter((id) => id !== g.id),
+                              })
+                            }
                           />
                           <span>{g.title}</span>
                         </label>
@@ -371,28 +358,22 @@ function Today({
               <label>
                 What got in the way? <span className="muted">Optional</span>
                 <input
-                  key={saves}
                   name="note"
                   maxLength={500}
-                  defaultValue={log?.note}
+                  value={values.note}
+                  onChange={(e) => edit({ note: e.target.value })}
                   placeholder="A tradeoff or a surprise"
                 />
               </label>
               <div className="between">
-                <span
-                  className={pending ? "draftStatus" : "muted"}
-                  role="status"
-                >
-                  {pending
-                    ? "Unsaved changes"
-                    : saves > 0
-                      ? "Review saved"
-                      : log
-                        ? "Saved · editable"
-                        : "About a minute"}
-                </span>
+                <DraftStatus
+                  draft={form}
+                  exists={!!log}
+                  success="Review saved"
+                  idle="About a minute"
+                />
                 <button className="primary">
-                  <Icon name={log && !pending ? "Check" : "Pen"} />
+                  <Icon name={log && !form.dirty ? "Check" : "Pen"} />
                   {log ? "Update review" : "Save review"}
                 </button>
               </div>

@@ -7,6 +7,7 @@ import {
   type ReviewData,
   type Assessment,
 } from "@/lib/review-options";
+import { DraftStatus, useDraft, useDrafts } from "./Drafts";
 import { Icon } from "./Frame";
 
 type Reviews = {
@@ -73,7 +74,7 @@ export function ReviewProvider({
 export function SourceSettings() {
   const { data, busy, change } = useReview();
   const [year, setYear] = useState(new Date().getFullYear());
-  const [message, say] = useState("");
+  const { mayLeave } = useDrafts();
   return (
     <section className="panel">
       <small>Agent mode</small>
@@ -90,7 +91,10 @@ export function SourceSettings() {
           value={year || ""}
           min={1}
           max={9999}
-          onChange={(e) => setYear(Number(e.target.value))}
+          disabled={busy}
+          onChange={(e) => {
+            if (mayLeave("evidence:")) setYear(Number(e.target.value));
+          }}
         />
       </label>
       {data.sources.map(({ source, enabled }) => (
@@ -102,53 +106,70 @@ export function SourceSettings() {
               aria-pressed={enabled}
               disabled={busy}
               onClick={async () => {
-                say("");
+                if (enabled && !mayLeave("evidence:" + source + ":")) return;
                 await change("review-sources", { source, enabled: !enabled });
               }}
             >
               {enabled ? "Enabled" : "Off"}
             </button>
           </div>
-          {enabled && (
-            <form
-              key={year}
-              onSubmit={async (e) => {
-                e.preventDefault();
-                say("");
-                const excerpt = new FormData(e.currentTarget).get("excerpt");
-                if (await change("review-evidence", { year, source, excerpt }))
-                  say(sources[source] + " evidence saved for " + year);
-              }}
-            >
-              <label>
-                Evidence for {sources[source]} in {year}
-                <textarea
-                  name="excerpt"
-                  required
-                  maxLength={2000}
-                  rows={3}
-                  defaultValue={
-                    data.evidence.find(
-                      (x) => x.source === source && x.year === year,
-                    )?.excerpt
-                  }
-                  placeholder="A dated outcome or goal. Exclude customer information."
-                />
-              </label>
-              <p className="muted">
-                Only enabled excerpts from this year reach the built-in assessor
-                when you ask. Leave out private identifiers and your
-                self-assessment.
-              </p>
-              <button disabled={busy || year < 1 || year > 9999}>
-                Save evidence
-              </button>
-            </form>
-          )}
+          {enabled && <EvidenceForm key={year} year={year} source={source} />}
         </div>
       ))}
-      <p role="status">{message}</p>
     </section>
+  );
+}
+
+function EvidenceForm({
+  year,
+  source,
+}: {
+  year: number;
+  source: keyof typeof sources;
+}) {
+  const { data, busy, change } = useReview();
+  const current = data.evidence.find(
+    (x) => x.source === source && x.year === year,
+  );
+  const form = useDraft("evidence:" + source + ":" + year, {
+    excerpt: current?.excerpt ?? "",
+  });
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await change("review-evidence", { year, source, ...form.values }))
+          form.commit();
+      }}
+    >
+      <label>
+        Evidence for {sources[source]} in {year}
+        <textarea
+          name="excerpt"
+          required
+          maxLength={2000}
+          rows={3}
+          disabled={busy}
+          value={form.values.excerpt}
+          onChange={(e) => form.edit({ excerpt: e.target.value })}
+          placeholder="A dated outcome or goal. Exclude customer information."
+        />
+      </label>
+      <p className="muted">
+        Only enabled excerpts from this year reach the built-in assessor when
+        you ask. Leave out private identifiers and your self-assessment.
+      </p>
+      <div className="row">
+        <button disabled={busy || year < 1 || year > 9999}>
+          Save evidence
+        </button>
+        <DraftStatus
+          draft={form}
+          exists={!!current}
+          success={sources[source] + " evidence saved for " + year}
+        />
+      </div>
+    </form>
   );
 }
 
@@ -261,19 +282,15 @@ export function AgentPerformance({ year }: { year: number }) {
   const { data, busy, change, refresh } = useReview();
   const reviews = data.performance.filter((r) => r.year === year);
   const [selected, select] = useState("");
-  const [message, say] = useState("");
-  const current = reviews.find((r) => r.agent_name === selected);
-  const [draft, edit] = useState<Record<string, string | number>>({});
-  const open = (name: string, saved = false) => {
-    if (
-      !saved &&
-      Object.keys(draft).length &&
-      !window.confirm("Discard unsaved agent answers?")
-    )
-      return;
-    select(name);
-    edit({});
-    say("");
+  const { mayLeave } = useDrafts();
+  const name = selected.trim();
+  const current = reviews.find((r) => r.agent_name === name);
+  const form = useDraft<Record<string, string | number>>(
+    "agent:" + year + ":" + name,
+    current?.answers ?? {},
+  );
+  const open = (next: string) => {
+    if (next.trim() === name || mayLeave("agent:")) select(next);
   };
   const results = data.assessments.filter(
     (a) => a.year === year && a.agent_name,
@@ -298,7 +315,7 @@ export function AgentPerformance({ year }: { year: number }) {
             className="entry"
             key={r.agent_name}
             disabled={busy}
-            aria-pressed={selected === r.agent_name}
+            aria-pressed={name === r.agent_name}
             onClick={() => open(r.agent_name)}
           >
             <strong>{r.agent_name}</strong>
@@ -324,7 +341,7 @@ export function AgentPerformance({ year }: { year: number }) {
         <>
           <fieldset disabled={busy} className="grid pair">
             {performanceQuestions.map((q) => {
-              const human = draft[q.id] ?? current?.answers[q.id] ?? "";
+              const human = form.values[q.id] ?? "";
               return (
                 <div className="rule" key={q.id}>
                   <label>
@@ -335,7 +352,7 @@ export function AgentPerformance({ year }: { year: number }) {
                         aria-label={q.title}
                         value={human}
                         onChange={(e) =>
-                          edit({ ...draft, [q.id]: Number(e.target.value) })
+                          form.edit({ [q.id]: Number(e.target.value) })
                         }
                       >
                         <option value="" disabled>
@@ -352,13 +369,19 @@ export function AgentPerformance({ year }: { year: number }) {
                         maxLength={2000}
                         rows={3}
                         onChange={(e) =>
-                          edit({ ...draft, [q.id]: e.target.value })
+                          form.edit({
+                            [q.id]:
+                              e.target.value ||
+                              current?.answers[q.id] !== undefined
+                                ? e.target.value
+                                : undefined,
+                          })
                         }
                       />
                     )}
                   </label>
                   <Comparison
-                    agent_name={selected}
+                    agent_name={name}
                     year={year}
                     question_id={q.id}
                     human={human}
@@ -369,23 +392,29 @@ export function AgentPerformance({ year }: { year: number }) {
           </fieldset>
           <button
             className="primary"
-            disabled={busy || !Object.keys(draft).length}
+            disabled={busy || !form.dirty}
             onClick={async () => {
               if (
                 await change("agent-review", {
                   year,
-                  agent_name: selected,
-                  answers: draft,
+                  agent_name: name,
+                  answers: form.changes,
                 })
               ) {
-                open(selected.trim(), true);
-                say("Agent review saved");
+                select(name);
+                form.commit();
               }
             }}
           >
             Save agent review
           </button>
-          <p role="status">{message}</p>
+          <p>
+            <DraftStatus
+              draft={form}
+              exists={!!current && !!Object.keys(current.answers).length}
+              success="Agent review saved"
+            />
+          </p>
         </>
       )}
     </section>

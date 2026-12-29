@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useDraft, DraftStatus } from "./Drafts";
 import { fmt, fields, type Workspace } from "./workspace";
 import { Icon } from "./Frame";
 import { type Analysis, type Findings } from "@/lib/plan";
@@ -20,7 +20,8 @@ export default function Coach({
   check: (text?: string) => Promise<boolean>;
 }) {
   const { plan, optIn, configured } = state;
-  const [input, type] = useState("");
+  const form = useDraft("proposal", { input: "" });
+  const { input } = form.values;
   const latest = plan.proposals.at(-1);
   const suggested = findings.recommendations.filter(
     (a) => !plan.decisions.some((d) => d.nextStep === a.nextStep),
@@ -140,7 +141,7 @@ export default function Coach({
             <form
               onSubmit={async (e) => {
                 const v = fields(e);
-                if (await check(v.proposal)) type("");
+                if (await check(v.proposal)) form.commit();
               }}
             >
               <label>
@@ -151,10 +152,12 @@ export default function Coach({
                   rows={3}
                   maxLength={500}
                   value={input}
-                  onChange={(e) => type(e.target.value)}
+                  disabled={busy}
+                  onChange={(e) => form.edit({ input: e.target.value })}
                   placeholder="Take on a new client on Thursday evenings..."
                 />
               </label>
+              <DraftStatus draft={form} />
               <button disabled={busy || !input.trim()} className="primary">
                 Check alignment <Icon name="Arrow" />
               </button>

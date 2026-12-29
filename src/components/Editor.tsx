@@ -1,3 +1,4 @@
+import { DraftStatus } from "./Drafts";
 import { useState } from "react";
 import { Comparison, useReview } from "./AgentReview";
 import type { ReviewData } from "@/lib/review-options";
@@ -125,7 +126,15 @@ function Field({
             {name}
             <input
               value={obj[name] ?? ""}
-              onChange={(e) => change({ ...obj, [name]: e.target.value })}
+              onChange={(e) => {
+                const next = { ...obj, [name]: e.target.value };
+                if (
+                  !next[name] &&
+                  !Object.hasOwn(entry.answers[q.id] ?? {}, name)
+                )
+                  delete next[name];
+                change(next);
+              }}
             />
           </label>
         ))}
@@ -151,6 +160,7 @@ export default function Editor({
   submit,
   busy,
   draft,
+  form,
   edit,
   notes,
   annotate,
@@ -161,6 +171,7 @@ export default function Editor({
   submit: (action: string, body: object) => void;
   busy: boolean;
   draft: Record<string, unknown>;
+  form: { dirty: boolean; confirmed: boolean };
   edit: (key: string, value: unknown) => void;
 }) {
   const { data, model, refresh } = useReview();
@@ -306,6 +317,7 @@ export default function Editor({
       <div className="bar row">
         <div id="editing-version">
           <ReflectionVersion entry={entry} />
+          <DraftStatus draft={form} success="Saved" />
         </div>
         {["save", ...(entry.mode === "deep" ? [] : ["upgrade"]), "finish"].map(
           (action) => (
@@ -324,7 +336,9 @@ export default function Editor({
               }
             >
               {action === "upgrade"
-                ? "Upgrade to " + next
+                ? entry.successor_id
+                  ? "Open " + MODE_INFO[next].name
+                  : "Upgrade to " + next
                 : action === "save"
                   ? "Save"
                   : "Finish"}

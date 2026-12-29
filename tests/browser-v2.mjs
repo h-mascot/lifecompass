@@ -1,3 +1,4 @@
+import { verifyDrafts } from "./browser-drafts.mjs";
 import { chromium } from "playwright";
 import { randomUUID } from "node:crypto";
 import { strict as assert } from "node:assert";
@@ -482,6 +483,7 @@ try {
       await openVersion("Just Ok · Current version", original);
       await findVersions();
       await openVersion("Quick · Earlier version", updated);
+      await verifyDrafts(page, width);
       await click("Sign out");
       await button("Sign in").waitFor();
       assert.deepEqual(errors, []);

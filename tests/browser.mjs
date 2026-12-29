@@ -126,7 +126,20 @@ try {
         "Ran a marathon",
       );
       await field("Gratitude").fill("Saved on navigation");
-      await click("Print");
+      for (const accept of [false, true]) {
+        const pending = page.waitForEvent("dialog");
+        const leave = click("Print");
+        const dialog = await pending;
+        assert.match(dialog.message(), /Save your changes/);
+        if (accept) await dialog.accept();
+        else await dialog.dismiss();
+        await leave;
+        if (!accept)
+          assert.equal(
+            await field("Gratitude").inputValue(),
+            "Saved on navigation",
+          );
+      }
       await page.getByText("Saved on navigation", { exact: true }).waitFor();
       await check("print");
       assert.ok((await page.pdf()).length > 1000);

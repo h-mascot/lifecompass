@@ -1,3 +1,4 @@
+import { useDraft, DraftStatus } from "./Drafts";
 import { SourceSettings } from "./AgentReview";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
@@ -23,7 +24,13 @@ type Access = {
 };
 
 export default function AgentSettings() {
-  const [exclusive, setExclusive] = useState(false);
+  const draft = useDraft("token", {
+    agent: "",
+    days: "30",
+    scopes: [] as string[],
+  });
+  const { agent, days, scopes } = draft.values;
+  const exclusive = scopes.includes("assessment:submit");
   const [access, setAccess] = useState<Access>();
   const [secret, show] = useState("");
   const [busy, setBusy] = useState(true);
@@ -51,7 +58,7 @@ export default function AgentSettings() {
       const result = await api(action, body);
       if (result.token) {
         show(result.token);
-        setExclusive(false);
+        draft.commit();
       } else say("Token revoked");
       await refresh();
     } catch (error) {
@@ -65,7 +72,9 @@ export default function AgentSettings() {
     <section className="no-print">
       <small>Settings</small>
       <h1>Agent access</h1>
-      {!secret && <SourceSettings />}
+      <div hidden={!!secret}>
+        <SourceSettings />
+      </div>
       {secret ? (
         <div className="panel">
           <h2>Save your token now</h2>
@@ -106,12 +115,10 @@ export default function AgentSettings() {
           className="panel"
           onSubmit={(e) => {
             e.preventDefault();
-            const form = new FormData(e.currentTarget);
-            const scopes = form.getAll("scope");
             if (!scopes.length) return say("Select at least one permission.");
             void change("agent-tokens", {
-              agent: form.get("agent"),
-              days: Number(form.get("days")),
+              agent,
+              days: Number(days),
               scopes,
             });
           }}
@@ -122,6 +129,9 @@ export default function AgentSettings() {
                 Agent name
                 <input
                   name="agent"
+                  disabled={busy}
+                  value={agent}
+                  onChange={(e) => draft.edit({ agent: e.target.value })}
                   maxLength={80}
                   required
                   placeholder="Reflection coach"
@@ -132,7 +142,9 @@ export default function AgentSettings() {
                 <select
                   name="days"
                   aria-label="Expires after"
-                  defaultValue="30"
+                  disabled={busy}
+                  value={days}
+                  onChange={(e) => draft.edit({ days: e.target.value })}
                 >
                   {[1, 7, 30, 90, 365].map((d) => (
                     <option key={d} value={d}>
@@ -154,20 +166,19 @@ export default function AgentSettings() {
                     type="checkbox"
                     name="scope"
                     value={scope}
-                    disabled={exclusive && scope !== "assessment:submit"}
-                    onChange={(e) => {
-                      if (scope === "assessment:submit") {
-                        setExclusive(e.currentTarget.checked);
-                        if (e.currentTarget.checked)
-                          e.currentTarget.form
-                            ?.querySelectorAll<HTMLInputElement>(
-                              'input[name="scope"]',
-                            )
-                            .forEach((box) => {
-                              if (box.value !== scope) box.checked = false;
-                            });
-                      }
-                    }}
+                    disabled={
+                      busy || (exclusive && scope !== "assessment:submit")
+                    }
+                    checked={scopes.includes(scope)}
+                    onChange={(e) =>
+                      draft.edit({
+                        scopes: !e.target.checked
+                          ? scopes.filter((s) => s !== scope)
+                          : scope === "assessment:submit"
+                            ? [scope]
+                            : [...scopes, scope],
+                      })
+                    }
                   />
                   <span>{label}</span>
                 </label>
@@ -177,6 +188,7 @@ export default function AgentSettings() {
           <button className="primary" disabled={busy}>
             Create token
           </button>
+          <DraftStatus draft={draft} />
         </form>
       )}
       <p role="status" className="status">

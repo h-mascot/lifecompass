@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { areas, journalAnswers, type Goal, type Aim } from "@/lib/plan";
 import { quarter, credits } from "@/lib/coach/signals.mjs";
-import { fields, type Workspace } from "./workspace";
+import { DraftStatus, useDraft, useDrafts } from "./Drafts";
+import { type Workspace } from "./workspace";
 import { Icon } from "./Frame";
 
 type Draft = {
@@ -18,10 +19,10 @@ export default function PlanEditor({
   save,
   busy,
   go,
-  cancel,
-}: Workspace & { cancel: () => void }) {
+  clearMessage,
+}: Workspace & { clearMessage: () => void }) {
   const [draft, set] = useState<Draft>();
-  const [link, choose] = useState("");
+  const { mayLeave } = useDrafts();
   const answers = journalAnswers(journal).reverse();
   const purpose = answers.find((a) =>
     ["purpose", "commitment", "self_advice"].includes(a.key),
@@ -50,25 +51,53 @@ export default function PlanEditor({
   const { aims, goals, days } = plan;
   const years = goals.filter((g) => g.level === "year");
   function open(next?: Draft) {
-    choose(next?.goal?.parentId || next?.parent?.id || next?.aim?.id || "");
+    if (next) clearMessage();
     set(next);
     window.scrollTo(0, 0);
   }
   const isAim = draft?.kind === "aim";
   const isPurpose = draft?.kind === "purpose";
   const isQuarter = draft?.kind === "quarter";
-  const selected = years.find((g) => g.id === link);
   const item = isAim ? draft?.aim : draft?.goal;
+  const form = useDraft(
+    "plan:" + draft?.kind + ":" + (item?.id ?? "new"),
+    {
+      purpose: plan.purpose,
+      link: draft?.goal?.parentId || draft?.parent?.id || draft?.aim?.id || "",
+      title: item?.title ?? "",
+      why: draft?.aim?.why ?? "",
+      area: String(draft?.aim?.area || "other"),
+      horizon: draft?.aim?.horizon || Number(year) + 3 + "-12-31",
+      year: draft?.goal?.period || year,
+      quarter: (draft?.goal?.period || quarter(today)).slice(-2),
+      cadence: String(draft?.goal?.targetPerWeek ?? ""),
+      measure: draft?.goal?.measure ?? "",
+    },
+    isPurpose && !plan.purpose && purpose
+      ? { purpose: purpose.answer.slice(0, 1000) }
+      : draft?.seed
+        ? { title: draft.seed.slice(0, 200) }
+        : {},
+  );
+  const { values: v, edit } = form;
+  const { link } = v;
+  const selected = years.find((g) => g.id === link);
   const qyear = selected?.period || year;
   async function submit(e: FormEvent<HTMLFormElement>) {
-    const v = fields(e);
+    e.preventDefault();
     if (!draft) return;
     const ok = isPurpose
       ? await save("purpose", v.purpose, "Purpose saved")
       : isAim
         ? await save(
             "aim",
-            { ...v, id: draft.aim?.id },
+            {
+              title: v.title,
+              why: v.why,
+              area: v.area,
+              horizon: v.horizon,
+              id: draft.aim?.id,
+            },
             "Aim saved. Add a year to give it a starting point.",
           )
         : await save(
@@ -127,7 +156,8 @@ export default function PlanEditor({
                   rows={4}
                   maxLength={1000}
                   required
-                  defaultValue={plan.purpose || purpose?.answer.slice(0, 1000)}
+                  value={v.purpose}
+                  onChange={(e) => edit({ purpose: e.target.value })}
                   placeholder="The responsibility I choose to own is..."
                 />
               </label>
@@ -139,7 +169,7 @@ export default function PlanEditor({
                     <select
                       required
                       value={link}
-                      onChange={(e) => choose(e.target.value)}
+                      onChange={(e) => edit({ link: e.target.value })}
                     >
                       <option value="">Choose a link</option>
                       {(isQuarter ? years : aims).map((a) => (
@@ -161,7 +191,8 @@ export default function PlanEditor({
                     required
                     maxLength={200}
                     name="title"
-                    defaultValue={item?.title || draft.seed?.slice(0, 200)}
+                    value={v.title}
+                    onChange={(e) => edit({ title: e.target.value })}
                     placeholder={
                       isAim
                         ? "Publish a collection of essays"
@@ -179,7 +210,8 @@ export default function PlanEditor({
                         name="why"
                         maxLength={500}
                         rows={2}
-                        defaultValue={draft.aim?.why}
+                        value={v.why}
+                        onChange={(e) => edit({ why: e.target.value })}
                       />
                     </label>
                     <div className="grid pair">
@@ -187,7 +219,8 @@ export default function PlanEditor({
                         Life area
                         <select
                           name="area"
-                          defaultValue={draft.aim?.area || "other"}
+                          value={v.area}
+                          onChange={(e) => edit({ area: e.target.value })}
                         >
                           {areas.map((a) => (
                             <option value={a} key={a}>
@@ -202,9 +235,8 @@ export default function PlanEditor({
                           type="date"
                           name="horizon"
                           required
-                          defaultValue={
-                            draft.aim?.horizon || Number(year) + 3 + "-12-31"
-                          }
+                          value={v.horizon}
+                          onChange={(e) => edit({ horizon: e.target.value })}
                         />
                       </label>
                     </div>
@@ -217,9 +249,8 @@ export default function PlanEditor({
                           Quarter of {qyear}
                           <select
                             name="quarter"
-                            defaultValue={(
-                              draft.goal?.period || quarter(today)
-                            ).slice(-2)}
+                            value={v.quarter}
+                            onChange={(e) => edit({ quarter: e.target.value })}
                           >
                             {[1, 2, 3, 4].map((n) => (
                               <option key={n}>Q{n}</option>
@@ -235,7 +266,8 @@ export default function PlanEditor({
                             required
                             min="1000"
                             max="9999"
-                            defaultValue={draft.goal?.period || year}
+                            value={v.year}
+                            onChange={(e) => edit({ year: e.target.value })}
                           />
                         </label>
                       )}
@@ -243,7 +275,8 @@ export default function PlanEditor({
                         Sessions per week
                         <select
                           name="cadence"
-                          defaultValue={draft.goal?.targetPerWeek ?? ""}
+                          value={v.cadence}
+                          onChange={(e) => edit({ cadence: e.target.value })}
                         >
                           <option value="">No fixed target</option>
                           {[1, 2, 3, 4, 5, 6, 7].map((n) => (
@@ -257,7 +290,8 @@ export default function PlanEditor({
                       <input
                         name="measure"
                         maxLength={500}
-                        defaultValue={draft.goal?.measure}
+                        value={v.measure}
+                        onChange={(e) => edit({ measure: e.target.value })}
                         placeholder="One complete draft per month"
                       />
                     </label>
@@ -272,12 +306,15 @@ export default function PlanEditor({
               <button
                 type="button"
                 onClick={() => {
-                  cancel();
-                  open();
+                  if (mayLeave("plan:")) open();
                 }}
               >
                 Cancel
               </button>
+              <DraftStatus
+                draft={form}
+                exists={!!item || (isPurpose && !!plan.purpose)}
+              />
             </div>
           </fieldset>
         </form>
