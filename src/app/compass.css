@@ -428,7 +428,7 @@ progress::-moz-progress-bar {
   background-position: 75% center;
 }
 .welcome > div:before {
-  background: linear-gradient(90deg, #102c3ed9, #122e3980);
+  background: linear-gradient(90deg, #102c3ed9, #122e39aa);
 }
 .welcome h1 {
   font-size: clamp(2.75rem, 5.4vw, 4.8rem);
