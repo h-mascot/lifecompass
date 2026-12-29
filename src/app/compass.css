@@ -297,6 +297,7 @@ header {
 }
 .reviewActions button {
   margin-left: auto;
+  padding-inline: 9px;
 }
 .tally h2 {
   font-size: 1.72rem;

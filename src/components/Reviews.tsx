@@ -85,7 +85,7 @@ function ReviewForm({
             {pending
               ? "Unsaved changes"
               : confirmed
-                ? "Review saved to history"
+                ? "Saved to history"
                 : current
                   ? "Saved · editable"
                   : ""}

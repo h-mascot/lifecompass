@@ -84,7 +84,7 @@ try {
       assert.equal(response.status(), 200, await response.text());
       await page
         .getByRole("status")
-        .filter({ hasText: /\bsaved|linked|Accepted|Dismissed|complete/ })
+        .filter({ hasText: /\b[Ss]aved|linked|Accepted|Dismissed|complete/ })
         .first()
         .waitFor();
     }
@@ -93,9 +93,15 @@ try {
       const next = page.locator("textarea[name=next]");
       const reflection = page.locator("textarea[name=reflection]");
       const savedText = await reflection.inputValue();
-      assert.equal(await reviewStatus.innerText(), "Review saved to history");
+      const actionTop = () =>
+        button("Update " + kind + " review").evaluate(
+          (el) => el.getBoundingClientRect().top + scrollY,
+        );
+      assert.equal(await reviewStatus.innerText(), "Saved to history");
+      const savedTop = await actionTop();
       await reflection.fill(savedText + " Another thought.");
       assert.equal(await reviewStatus.innerText(), "Unsaved changes");
+      assert.equal(await actionTop(), savedTop, "Update button moved on edit");
       await reflection.fill(savedText);
       assert.equal(await reviewStatus.innerText(), "Saved · editable");
       await next.fill(replacement);
@@ -112,7 +118,7 @@ try {
       await next.fill("  " + replacement + "  ");
       await saved("Update " + kind + " review");
       assert.equal(await next.inputValue(), replacement);
-      assert.equal(await reviewStatus.innerText(), "Review saved to history");
+      assert.equal(await reviewStatus.innerText(), "Saved to history");
     }
     async function findVersions() {
       await click("Search");
