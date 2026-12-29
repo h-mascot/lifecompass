@@ -338,6 +338,14 @@ test("non-rating context imports use null areas, overwrite with history, and sta
       context: replaced[row.question_id + "_context"],
     })),
   );
+  const markdown = await (await session(owner, "export?format=md")).text();
+  const markdownLine = importYear + " · dreams · " + replaced.dreams_context;
+  assert.deepEqual(
+    markdown
+      .split("\n")
+      .filter((line) => line.startsWith(importYear + " · dreams")),
+    [markdownLine],
+  );
 
   const history = (await ownerRequest(owner, "export")).value_history.filter(
     (row) =>
@@ -408,6 +416,16 @@ test("non-rating context imports use null areas, overwrite with history, and sta
       ...row,
       context: replaced[row.question_id + "_context"],
     })),
+  );
+
+  await writer.denied(
+    "import_rating_context",
+    {
+      year: importYear,
+      question_id: "dreams",
+      data: initial,
+    },
+    /Invalid tool arguments/,
   );
 
   await writer.denied(
