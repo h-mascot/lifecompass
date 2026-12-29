@@ -9,6 +9,7 @@ import {
   parse,
   RpcError,
   versions,
+  toolResult,
   type Trace,
 } from "@/lib/agent/protocol";
 
@@ -70,7 +71,7 @@ async function handle(req: Request) {
       throw new Failure(415, "Expected application/json");
     const message = parse(await readBody(req, "mcp"));
 
-    return await transaction(async (db) => {
+    const authorize = async (db: PoolClient) => {
       // Don't hold a connection during upload. Serialize execution with revocation.
       // Bind the verified token to the answer history trigger for this transaction only.
       const current = await db.query(
@@ -80,11 +81,23 @@ async function handle(req: Request) {
         [token.id, token.user_id],
       );
       if (!current.rowCount) throw unauthorized;
+    };
+    const prepared = await transaction(async (db) => {
+      await authorize(db);
       const response = await dispatch(
         message,
         { ...token, db, targets: trace.targets },
         trace,
       );
+      if (response instanceof Response) await audit(db, token, trace, "ok");
+      return response;
+    });
+    if (prepared instanceof Response) return prepared;
+
+    const finish = await prepared.run();
+    return await transaction(async (db) => {
+      await authorize(db);
+      const response = toolResult(trace.id, await finish(db));
       await audit(db, token, trace, "ok");
       return response;
     });

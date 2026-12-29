@@ -1,13 +1,20 @@
-import { test } from "node:test";
+import { before, test } from "node:test";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import assert from "node:assert/strict";
 import { Client } from "pg";
 import { issue, client, signup, session, post } from "./mcp-client.mjs";
+
+let u;
+before(async () => {
+  u = await signup();
+});
 
 test("storage protects immutable submissions and audits owner writes without excerpts", async (t) => {
   const db = new Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
   t.after(() => db.end());
-  const u = await signup();
   await t.test(
     "failed history write rolls back the plan and history is immutable",
     () => testRollback(db, u),
@@ -111,3 +118,127 @@ async function testRollback(db, u) {
     );
   }
 }
+
+test("coach calls keep quota across failures and recheck evidence, revisions and tokens after inference", async (t) => {
+  const db = new Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  t.after(() => db.end());
+  const { id } = (
+    await db.query("select id from users where email=$1", [u.email])
+  ).rows[0];
+  const bucket = createHash("sha256")
+    .update("coach:" + id)
+    .digest("hex");
+  const hits = async () =>
+    (await db.query("select hits from auth_limits where bucket=$1", [bucket]))
+      .rows[0]?.hits ?? 0;
+  const endpoint = new URL(process.env.COACH_BASE_URL);
+  assert.equal(endpoint.hostname, "127.0.0.1");
+  const server = createServer();
+  server.listen(Number(endpoint.port), endpoint.hostname);
+  await once(server, "listening");
+  t.after(() => server.close());
+
+  // Hold the model reply until the competing owner request has committed.
+  const answer = {
+    answer: 6,
+    reasoning: "Recorded walks",
+    sources: ["performance"],
+  };
+  async function during(
+    start,
+    change = () => {},
+    content = JSON.stringify(answer),
+  ) {
+    const received = once(server, "request");
+    const pending = start();
+    const [req, res] = await Promise.race([
+      received,
+      pending.then(() => assert.fail("Expected a model request")),
+    ]);
+    req.resume();
+    try {
+      await change();
+    } finally {
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    }
+    return pending;
+  }
+  async function owner(action, body, status = 200) {
+    const r = await session(u, action, body);
+    assert.equal(r.status, status, action);
+    return r.json();
+  }
+  const { revision } = await owner("plan");
+  await owner("plan", { revision, kind: "consent", value: true });
+  const target = {
+    year: 2026,
+    agent_name: "Guide",
+    question_id: "reliability",
+  };
+  const source = "performance";
+  const enable = (enabled) => owner("review-sources", { source, enabled });
+  await enable(true);
+  await owner("review-evidence", {
+    year: target.year,
+    source,
+    excerpt: "Six walks",
+  });
+  const assess = (status) => owner("run-assessment", target, status);
+  await during(() => assess(502), undefined, "invalid");
+  assert.equal(await hits(), 1);
+  await during(
+    () => assess(409),
+    () => enable(false),
+  );
+  assert.equal(await hits(), 2);
+  await enable(true);
+  const first = await during(() => assess(200));
+  assert.equal(first.answer, 6);
+  await assess(409);
+  assert.equal(await hits(), 3);
+
+  const grant = await issue(u, [
+    "alignment:check",
+    "plan:read",
+    "reviews:read",
+    "coaching:read",
+  ]);
+  const agent = client(grant);
+  const check = (revision, reason) =>
+    agent.denied(
+      "check_alignment",
+      { today: "2026-12-29", revision, proposal: "Walk tomorrow" },
+      reason,
+    );
+  await during(
+    () => check(revision + 1, /changed/),
+    () =>
+      owner("plan", {
+        revision: revision + 1,
+        kind: "purpose",
+        value: "Walk daily",
+      }),
+  );
+  assert.equal(await hits(), 4);
+  await during(
+    () => check(revision + 2, /expired token/),
+    () => owner("revoke-agent-token", { id: grant.id }),
+  );
+  assert.equal(await hits(), 5);
+  assert.equal((await owner("plan")).plan.proposals.length, 0);
+
+  const runner = client(await issue(u, ["assessment:run", "assessment:read"]));
+  const next = { ...target, revises: first.id };
+  const revise = () => runner.denied("run_assessment", next, /stale/);
+  await during(revise, () => during(() => owner("run-assessment", next)));
+  await revise();
+  assert.equal(await hits(), 7);
+  const { assessments } = await owner("review-data");
+  assert.deepEqual(
+    assessments
+      .filter((a) => a.agent_name === target.agent_name)
+      .map((a) => a.revision),
+    [2, 1],
+  );
+});

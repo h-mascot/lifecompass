@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { tool, type Context } from "./tool";
+import { ModelCall, tool, type Context } from "./tool";
 import { readPlan, changePlan, proposed, checkRevision } from "../planning";
 import { areas, historyOf, rollup } from "../plan";
 import { evaluate } from "../coach/model.mjs";
@@ -64,11 +64,10 @@ export async function coachInput(
   };
 }
 async function analyze(
-  ctx: Context,
+  { db, user_id: uid, targets, scopes }: Context,
   input: { today: string; revision: number; proposal?: string },
+  view: "drift" | "recommendations" | "alignment",
 ) {
-  const { db, user_id: uid } = ctx;
-  await limit("coach:" + uid, 40, db);
   const { state, history } = await coachInput(
     db,
     uid,
@@ -77,26 +76,40 @@ async function analyze(
   );
   const proposal =
     input.proposal === undefined ? null : proposed(input.proposal);
-  const { mode, result } = await evaluate(
-    { ...history, proposals: proposal ? [proposal] : [] },
-    { optIn: state.optIn },
-  );
-  if (proposal) {
-    const checked = {
-      ...result.alignment[0],
-      date: input.today,
-      text: proposal.text,
-    };
-    const next = await changePlan(
-      db,
-      uid,
-      { revision: input.revision, kind: "proposal" },
-      checked,
+  return new ModelCall(async () => {
+    await limit("coach:" + uid, 40);
+    const { mode, result } = await evaluate(
+      { ...history, proposals: proposal ? [proposal] : [] },
+      { optIn: state.optIn },
     );
-    ctx.targets.push(proposal.id);
-    return { mode, revision: next.revision, alignment: checked, result };
-  }
-  return { mode, result, revision: state.revision };
+    return async (db) => {
+      if (!proposal) {
+        checkRevision(await readPlan(db, uid), input.revision);
+        if (view === "recommendations")
+          return { mode, recommendations: result.recommendations };
+        return {
+          mode,
+          drift: result.drift,
+          ...(scopes.includes("recommendations:read")
+            ? { recommendations: result.recommendations }
+            : {}),
+        };
+      }
+      const checked = {
+        ...result.alignment[0],
+        date: input.today,
+        text: proposal.text,
+      };
+      const next = await changePlan(
+        db,
+        uid,
+        { revision: input.revision, kind: "proposal" },
+        checked,
+      );
+      targets.push(proposal.id);
+      return { mode, revision: next.revision, alignment: checked };
+    };
+  });
 }
 
 type Change = Parameters<typeof changePlan>[2];
@@ -185,36 +198,21 @@ export const planTools = [
     ["alignment:check", ...evidenceScopes],
     "Evaluate and save a commitment against your priorities.",
     z.strictObject({ ...analysisInput, proposal: text }),
-    async (c, b) => {
-      const { mode, revision, alignment } = await analyze(c, b);
-      return { mode, revision, alignment };
-    },
+    (c, b) => analyze(c, b, "alignment"),
   ),
   tool(
     "check_drift",
     ["drift:read", ...evidenceScopes],
     "Check recent activity against aims and goals.",
     z.strictObject(analysisInput),
-    async (c, b) => {
-      const { mode, result } = await analyze(c, b);
-      return {
-        mode,
-        drift: result.drift,
-        ...(c.scopes.includes("recommendations:read")
-          ? { recommendations: result.recommendations }
-          : {}),
-      };
-    },
+    (c, b) => analyze(c, b, "drift"),
   ),
   tool(
     "get_recommendations",
     ["recommendations:read", ...evidenceScopes],
     "Get cited steps.",
     z.strictObject(analysisInput),
-    async (c, b) => {
-      const { mode, result } = await analyze(c, b);
-      return { mode, recommendations: result.recommendations };
-    },
+    (c, b) => analyze(c, b, "recommendations"),
   ),
   tool(
     "save_recommendation",

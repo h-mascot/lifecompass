@@ -1,7 +1,7 @@
 import {
   reviewData,
   savePerformance,
-  builtIn,
+  prepareBuiltIn,
   changeSource,
   supplyEvidence,
 } from "@/lib/agent/assessments";
@@ -266,8 +266,6 @@ async function handle(
       return json(await supplyEvidence(db, uid, JSON.parse(raw)));
     if (action === "agent-review")
       return json(await savePerformance(db, uid, JSON.parse(raw)));
-    if (action === "run-assessment")
-      return json(await builtIn(db, uid, JSON.parse(raw)));
     if (action === "plan")
       return json(await changePlan(db, uid, JSON.parse(raw)));
     if (action === "agent-tokens" || action === "revoke-agent-token")
@@ -332,6 +330,17 @@ async function route(
     ).rows[0]?.user_id;
     if (!uid) throw new Failure(401, "Sign in to continue");
     const raw = await readBody(req, action);
+    if (req.method === "POST" && action === "run-assessment") {
+      const infer = await transaction((db) =>
+        prepareBuiltIn(db, uid, JSON.parse(raw)),
+      );
+      const save = await infer();
+      return await transaction(async (db) => {
+        const assessment = await save(db);
+        await audit(db, uid, action);
+        return json(assessment);
+      });
+    }
     if (req.method === "POST" && action === "coach") {
       const body = JSON.parse(raw);
       const today = date(body.today);

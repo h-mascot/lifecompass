@@ -11,6 +11,14 @@ export type Context = {
   scopes: string[];
   targets: string[];
 };
+// The route releases the preparation client before inference, then supplies
+// a fresh, authorized client for the result and its audit entry.
+export class ModelCall {
+  constructor(
+    readonly run: () => Promise<(db: PoolClient) => Promise<object>>,
+  ) {}
+}
+
 type Scope = keyof typeof permissions;
 export function tool<T extends z.ZodObject>(
   name: string,

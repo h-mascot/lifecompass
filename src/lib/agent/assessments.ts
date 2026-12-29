@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { Failure, draftConflict } from "../database";
@@ -5,7 +6,7 @@ import { getQuestionsForMode } from "../questions";
 import { LIFE_AREAS } from "../types";
 import { performanceQuestions, sources } from "../review-options";
 import { reviewFields, reviewId, answerType } from "./reviews";
-import { tool } from "./tool";
+import { ModelCall, tool } from "./tool";
 import { readPlan } from "../planning";
 import { assessEvidence } from "../coach/model.mjs";
 import { limit } from "../auth";
@@ -259,31 +260,13 @@ export async function priorRead(
   );
   return !!r.rowCount;
 }
-async function commit(
+async function checkRevision(
   db: PoolClient,
   uid: string,
-  b: Submission,
+  b: Slot,
   author: string,
   token: string | null,
-  independent: boolean,
 ) {
-  const q = await question(db, uid, b);
-  const enabled = await activeSources(db, uid, true);
-  if (b.citations.some((c) => !enabled.includes(c.source)))
-    throw new Failure(403, "Source is disabled");
-  const answer = b.citations.length ? b.answer : null;
-  if (answer !== null) {
-    const valid =
-      q.type === "rating" ? rating : "modes" in q ? answerType(q) : text;
-    parse(valid, answer);
-  }
-  const reasoning =
-    answer === null ? "Missing evidence. No score." : b.reasoning;
-  if (b.agent_name)
-    await db.query(
-      "insert into agent_reviews(user_id,year,agent_name) values($1,$2,$3) on conflict do nothing",
-      [uid, b.year, b.agent_name],
-    );
   const keys = [
     uid,
     b.year,
@@ -308,6 +291,45 @@ async function commit(
       409,
       "Commit already exists or revision is stale. Supply the latest ID as revises.",
     );
+  return { keys, previous };
+}
+
+type Evidence = { source: string; excerpt: string };
+
+async function commit(
+  db: PoolClient,
+  uid: string,
+  b: Submission,
+  author: string,
+  token: string | null,
+  independent: boolean,
+  expectedEvidence?: Evidence[],
+) {
+  const q = await question(db, uid, b);
+  if (expectedEvidence) {
+    // Even uncited excerpts may have influenced the result.
+    const current = await ownerEvidence(db, uid, b.year);
+    if (!isDeepStrictEqual(expectedEvidence, current))
+      throw new Failure(409, "Evidence changed. Try again.");
+  } else {
+    const enabled = await activeSources(db, uid, true);
+    if (b.citations.some((c) => !enabled.includes(c.source)))
+      throw new Failure(403, "Source is disabled");
+  }
+  const answer = b.citations.length ? b.answer : null;
+  if (answer !== null) {
+    const valid =
+      q.type === "rating" ? rating : "modes" in q ? answerType(q) : text;
+    parse(valid, answer);
+  }
+  const reasoning =
+    answer === null ? "Missing evidence. No score." : b.reasoning;
+  if (b.agent_name)
+    await db.query(
+      "insert into agent_reviews(user_id,year,agent_name) values($1,$2,$3) on conflict do nothing",
+      [uid, b.year, b.agent_name],
+    );
+  const { keys, previous } = await checkRevision(db, uid, b, author, token);
   const row = await db.query(
     `insert into assessments(user_id,year,review_id,agent_name,question_id,area_id,author,token_id,
  independent,answer,reasoning,citations,revision,revises) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
@@ -326,65 +348,79 @@ async function commit(
     throw new Failure(409, "Another assessment committed first");
   return row.rows[0];
 }
-export async function builtIn(
-  db: PoolClient,
-  uid: string,
-  body: unknown,
-  independent = true,
-) {
-  const b = parse(slotSchema, body);
-  const q = await question(db, uid, b);
+async function ownerEvidence(db: PoolClient, uid: string, year: number) {
   const { optIn, configured } = await readPlan(db, uid, true);
   if (!optIn || !configured)
     throw new Failure(403, "Enable model coaching in Coach first");
   const enabled = await activeSources(db, uid, true);
-  const evidence = (
-    await db.query(
+  return (
+    await db.query<Evidence>(
       "select source,excerpt from review_evidence where user_id=$1 and year=$2 and source=any($3::text[]) order by source",
-      [uid, b.year, enabled],
+      [uid, year, enabled],
     )
   ).rows;
-  let result: unknown = { answer: null, sources: [], reasoning: "No evidence" };
-  if (evidence.length) {
-    await limit("coach:" + uid, 40, db);
-    try {
-      result = await assessEvidence({
-        year: b.year,
-        agent: b.agent_name,
-        prompt: q.prompt,
-        type: q.type,
-        area: b.area_id,
-        evidence,
-      });
-    } catch {
-      throw new Failure(502, "Assessment unavailable. Try again later.");
-    }
-  }
-  const model = parse(
-    z.strictObject({
-      answer: submission.shape.answer,
-      reasoning: text.max(2000),
-      sources: z.array(source).max(8),
-    }),
-    result,
-  );
-  const citations = model.sources.map((s) => {
-    const row = evidence.find((r) => r.source === s);
-    if (!row) throw new Failure(400, "Unverified source");
-    return {
-      source: s,
-      reference: "Owner evidence " + b.year,
-      excerpt: row.excerpt,
+}
+
+export async function prepareBuiltIn(
+  db: PoolClient,
+  uid: string,
+  body: unknown,
+) {
+  const b = parse(slotSchema, body);
+  const q = await question(db, uid, b);
+  const evidence = await ownerEvidence(db, uid, b.year);
+  const author = "Built-in coach";
+  await checkRevision(db, uid, b, author, null);
+
+  return async () => {
+    let result: unknown = {
+      answer: null,
+      sources: [],
+      reasoning: "No evidence",
     };
-  });
-  return commit(
-    db,
-    uid,
-    { ...b, answer: model.answer, reasoning: model.reasoning, citations },
-    "Built-in coach",
-    null,
-    independent,
-  );
+    if (evidence.length) {
+      await limit("coach:" + uid, 40);
+      try {
+        result = await assessEvidence({
+          year: b.year,
+          agent: b.agent_name,
+          prompt: q.prompt,
+          type: q.type,
+          area: b.area_id,
+          evidence,
+        });
+      } catch {
+        throw new Failure(502, "Assessment unavailable. Try again later.");
+      }
+    }
+    const model = parse(
+      z.strictObject({
+        answer: submission.shape.answer,
+        reasoning: text.max(2000),
+        sources: z.array(source).max(8),
+      }),
+      result,
+    );
+    const citations = model.sources.map((s) => {
+      const row = evidence.find((r) => r.source === s);
+      if (!row) throw new Failure(400, "Unverified source");
+      return {
+        source: s,
+        reference: "Owner evidence " + b.year,
+        excerpt: row.excerpt,
+      };
+    });
+    return (db: PoolClient, independent = true) =>
+      commit(
+        db,
+        uid,
+        { ...b, answer: model.answer, reasoning: model.reasoning, citations },
+        author,
+        null,
+        independent,
+        evidence,
+      );
+  };
 }
 
 export const assessmentTools = [
@@ -423,14 +459,18 @@ export const assessmentTools = [
     "Ask the built-in coach using enabled owner evidence only.",
     slotSchema,
     async ({ db, user_id, agent, id, targets }, b) => {
-      const assessment = await builtIn(
-        db,
-        user_id,
-        b,
-        !(await priorRead(db, user_id, id, agent)),
-      );
-      targets.push(assessment.id);
-      return { assessment };
+      const infer = await prepareBuiltIn(db, user_id, b);
+      return new ModelCall(async () => {
+        const save = await infer();
+        return async (db) => {
+          const assessment = await save(
+            db,
+            !(await priorRead(db, user_id, id, agent)),
+          );
+          targets.push(assessment.id);
+          return { assessment };
+        };
+      });
     },
   ),
   tool(

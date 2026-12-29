@@ -86,13 +86,9 @@ export async function transaction<T>(
   }
 }
 
-export async function allow(
-  bucket: string,
-  max: number,
-  seconds = 600,
-  db: Pick<PoolClient, "query"> = pool(),
-) {
-  const result = await db.query(
+export async function allow(bucket: string, max: number, seconds = 600) {
+  // A later transaction rollback must never refund a rate-limit hit.
+  const result = await pool().query(
     `insert into auth_limits as a values($1,1,now()+make_interval(secs=>$2))
  on conflict(bucket) do update set
  hits=case when a.expires_at<=now() then 1 else a.hits+1 end,
@@ -102,8 +98,8 @@ export async function allow(
   );
   return !!result.rowCount;
 }
-export async function limit(bucket: string, max: number, db?: PoolClient) {
-  if (!(await allow(bucket, max, 600, db)))
+export async function limit(bucket: string, max: number) {
+  if (!(await allow(bucket, max)))
     throw new Failure(429, "Too many attempts. Try again later.");
 }
 export async function prune() {
