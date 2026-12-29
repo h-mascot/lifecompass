@@ -8,6 +8,9 @@ import { tool } from "./tool";
 
 const year = reviewFields.year;
 const question_id = z.enum(QUESTIONS.map((q) => q.id));
+const ratingQuestionId = z.enum(
+  QUESTIONS.filter((q) => q.type === "rating").map((q) => q.id),
+);
 const area_id = z.enum(LIFE_AREAS.map((a) => a.id));
 const context = z.string().max(4000);
 const key = { year, question_id, area_id: area_id.nullish() };
@@ -38,7 +41,7 @@ const nonRatingContextKeys = Object.fromEntries(
 );
 const imports = z.strictObject({
   year,
-  question_id: question_id.optional(),
+  question_id: ratingQuestionId.optional(),
   review_id: reviewId.optional(),
   overwrite: z.boolean().optional(),
   data: z.strictObject({

@@ -87,7 +87,12 @@ export function markdown(
       ? [
           "## Rating context",
           ...data.agent_review.contexts.map((c) =>
-            [c.year, c.question_id, c.area_id, c.context].join(" · "),
+            [
+              c.year,
+              c.question_id,
+              ...(c.area_id ? [c.area_id] : []),
+              c.context,
+            ].join(" · "),
           ),
           "## Agent performance",
           ...data.agent_review.performance.map((r) =>
