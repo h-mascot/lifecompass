@@ -272,6 +272,9 @@ test("rating context and CLI round trip preserve scores and append distinct long
 });
 
 test("non-rating context imports use null areas, overwrite with history, and stay scoped", async () => {
+  const writer = client(
+    await issue(owner, ["context:read", "context:write"], "Context writer"),
+  );
   const importYear = 2098;
   const initial = {
     dreams_context: "Dreams from import",
@@ -282,7 +285,10 @@ test("non-rating context imports use null areas, overwrite with history, and sta
     word_of_year_context: "Word overwritten",
   };
   assert.deepEqual(
-    await ask("import_rating_context", { year: importYear, data: initial }),
+    await writer.ok("import_rating_context", {
+      year: importYear,
+      data: initial,
+    }),
     { inserted: 2, updated: 0, skipped: 0, appended: 0 },
   );
   const imported = [
@@ -300,19 +306,25 @@ test("non-rating context imports use null areas, overwrite with history, and sta
     },
   ];
   assert.deepEqual(
-    (await ask("get_rating_context", { year: importYear })).contexts,
+    (await writer.ok("get_rating_context", { year: importYear })).contexts,
     imported,
   );
   assert.deepEqual(
-    await ask("import_rating_context", { year: importYear, data: initial }),
+    await writer.ok("import_rating_context", {
+      year: importYear,
+      data: initial,
+    }),
     { inserted: 0, updated: 0, skipped: 2, appended: 0 },
   );
   assert.deepEqual(
-    await ask("import_rating_context", { year: importYear, data: replaced }),
+    await writer.ok("import_rating_context", {
+      year: importYear,
+      data: replaced,
+    }),
     { inserted: 0, updated: 0, skipped: 2, appended: 0 },
   );
   assert.deepEqual(
-    await ask("import_rating_context", {
+    await writer.ok("import_rating_context", {
       year: importYear,
       overwrite: true,
       data: replaced,
@@ -320,7 +332,7 @@ test("non-rating context imports use null areas, overwrite with history, and sta
     { inserted: 0, updated: 2, skipped: 0, appended: 0 },
   );
   assert.deepEqual(
-    (await ask("get_rating_context", { year: importYear })).contexts,
+    (await writer.ok("get_rating_context", { year: importYear })).contexts,
     imported.map((row) => ({
       ...row,
       context: replaced[row.question_id + "_context"],
@@ -342,7 +354,7 @@ test("non-rating context imports use null areas, overwrite with history, and sta
     ].sort(),
   );
   assert.deepEqual(
-    await ask("get_rating_context", {
+    await writer.ok("get_rating_context", {
       year: importYear,
       question_id: "dreams",
     }),
@@ -361,7 +373,7 @@ test("non-rating context imports use null areas, overwrite with history, and sta
   const reader = client(await issue(owner, ["context:read"], "Context reader"));
   assert.deepEqual(
     (await reader.ok("get_rating_context", { year: importYear })).contexts,
-    (await ask("get_rating_context", { year: importYear })).contexts,
+    (await writer.ok("get_rating_context", { year: importYear })).contexts,
   );
   await reader.denied(
     "save_rating_context",
@@ -391,14 +403,14 @@ test("non-rating context imports use null areas, overwrite with history, and sta
     { inserted: 2, updated: 0, skipped: 0, appended: 0 },
   );
   assert.deepEqual(
-    (await ask("get_rating_context", { year: importYear })).contexts,
+    (await writer.ok("get_rating_context", { year: importYear })).contexts,
     imported.map((row) => ({
       ...row,
       context: replaced[row.question_id + "_context"],
     })),
   );
 
-  await agent.denied(
+  await writer.denied(
     "save_rating_context",
     {
       year: importYear,
@@ -408,7 +420,7 @@ test("non-rating context imports use null areas, overwrite with history, and sta
     },
     /Invalid tool arguments/,
   );
-  await agent.denied(
+  await writer.denied(
     "save_rating_context",
     {
       year: importYear,
