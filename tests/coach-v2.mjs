@@ -187,7 +187,7 @@ test("production pins the proxy and preserves every scored field through reconst
   assert.equal(configuredFor(uid, { ...production, COACH_ALLOWED_USERS: uid + "," + randomUUID() }), false);
   const sent = JSON.parse(init.body);
   assert.equal(sent.service_tier, "default");
-  assert.deepEqual(rebuild(sent), { ...sent, n: 1 });
+  assert.deepEqual(rebuild(sent), sent);
 });
 
 test("one bounded request treats journal instructions as data and rejects mixed unknown citations", async (t) => {

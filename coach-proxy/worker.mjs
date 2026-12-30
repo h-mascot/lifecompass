@@ -80,7 +80,6 @@ export function rebuild(input) {
     response_format: { type: input.response_format.type },
     store: false,
     service_tier: "default",
-    n: 1,
   };
 }
 

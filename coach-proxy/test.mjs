@@ -27,7 +27,7 @@ const body = {
 };
 const hold =
   Math.ceil(
-    (Buffer.byteLength(JSON.stringify({ ...body, n: 1 })) + 2048) * 2.5,
+    (Buffer.byteLength(JSON.stringify(body)) + 2048) * 2.5,
   ) + 40960;
 const scoring = 1741231;
 const cap = 15000000;
@@ -156,7 +156,14 @@ test("authenticate first, reject unrelated routes, extra fields, oversized or no
   assert.deepEqual(await f.totals(), []);
 });
 
-test("forward only scored values and forced n, settle exact usage against December scoring once", async (t) => {
+test("reject explicit client n=1 with no upstream call or ledger charge", async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.send({ ...body, n: 1 })).status, 400);
+  assert.equal(f.calls.length, 0);
+  assert.deepEqual(await f.totals(), []);
+});
+
+test("forward only scored values, settle exact usage against December scoring once", async (t) => {
   const f = await fixture(t);
   for (let i = 1; i <= 2; i++) {
     const res = await f.send();
@@ -168,7 +175,7 @@ test("forward only scored values and forced n, settle exact usage against Decemb
   }
   const call = f.calls[0];
   assert.equal(call.url, "https://api.openai.com/v1/chat/completions");
-  assert.deepEqual(call.body, { ...body, n: 1 });
+  assert.deepEqual(call.body, body);
   assert.equal(call.headers.get("Authorization"), "Bearer fake-upstream");
   assert.equal(call.headers.has("X-Client"), false);
 });
