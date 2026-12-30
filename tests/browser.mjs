@@ -106,7 +106,7 @@ try {
       await click("Timeline");
       await create(2026);
       await page.evaluate(() => scrollTo(0, 0));
-      const recall = page.locator("#q-three_words details");
+      const recall = page.locator("#q-three_words > details");
       for (const word of ["Strong", "Momentum", "Run a marathon"])
         assert.ok((await recall.innerText()).includes(word));
       const panel = await recall.boundingBox(),

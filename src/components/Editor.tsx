@@ -16,6 +16,49 @@ import {
   Question,
 } from "@/lib/types";
 
+function SharedContext({
+  entry,
+  q,
+  notes,
+  annotate,
+}: Annotations & { entry: Entry; q: Question }) {
+  const { data } = useReview();
+  const value =
+    [...notes, ...data.contexts].find(
+      (n) =>
+        n.year === entry.year &&
+        n.question_id === q.id &&
+        (n.area_id ?? null) === null,
+    )?.context ?? "";
+  return (
+    <details>
+      <summary>{value ? "View context" : "Add context"}</summary>
+      <p id={"sharing-" + q.id} className="muted">
+        <strong>Shared note for {entry.year}</strong>
+        <br />
+        This note appears beside this answer in every {entry.year} reflection,
+        including earlier versions.
+      </p>
+      <textarea
+        aria-describedby={"sharing-" + q.id}
+        aria-label={q.title + " context"}
+        rows={3}
+        maxLength={4000}
+        placeholder="What shaped your answer?"
+        value={value}
+        onChange={(e) =>
+          annotate({
+            year: entry.year,
+            question_id: q.id,
+            area_id: null,
+            context: e.target.value,
+          })
+        }
+      />
+    </details>
+  );
+}
+
 export function ReflectionVersion({ entry }: { entry: Entry }) {
   return (
     <span className="reflectionVersion">
@@ -179,19 +222,25 @@ function Field({
             />
           </label>
         ))}
+        <SharedContext {...{ entry, q, notes, annotate }} />
       </>
     );
   }
   return (
-    <textarea
-      rows={5}
-      aria-label={q.title}
-      placeholder={q.type === "list" ? "One thought per line" : q.placeholder}
-      value={display(v)}
-      onChange={(e) =>
-        change(q.type === "list" ? e.target.value.split("\n") : e.target.value)
-      }
-    />
+    <>
+      <textarea
+        rows={5}
+        aria-label={q.title}
+        placeholder={q.type === "list" ? "One thought per line" : q.placeholder}
+        value={display(v)}
+        onChange={(e) =>
+          change(
+            q.type === "list" ? e.target.value.split("\n") : e.target.value,
+          )
+        }
+      />
+      <SharedContext {...{ entry, q, notes, annotate }} />
+    </>
   );
 }
 export default function Editor({

@@ -57,7 +57,7 @@ export type ReviewData = {
   contexts: {
     year: number;
     question_id: string;
-    area_id: string;
+    area_id: string | null;
     context: string;
   }[];
   assessments: Assessment[];
