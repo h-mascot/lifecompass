@@ -11,6 +11,7 @@ import { readPlan, requireCoach } from "../planning";
 import { assessEvidence } from "../coach/model.mjs";
 import { limit } from "../auth";
 import { contexts } from "./context";
+import { CoachLimitError } from "../coach/budget.mjs";
 
 const year = reviewFields.year;
 const source = z.enum(Object.keys(sources));
@@ -379,15 +380,27 @@ export async function prepareBuiltIn(
     if (evidence.length) {
       await limit("coach:" + uid, 40);
       try {
-        result = await assessEvidence({
-          year: b.year,
-          agent: b.agent_name,
-          prompt: q.prompt,
-          type: q.type,
-          area: b.area_id,
-          evidence,
-        });
-      } catch {
+        result = await assessEvidence(
+          {
+            year: b.year,
+            prompt: q.prompt,
+            type: q.type,
+            area: b.area_id,
+            evidence,
+          },
+          uid,
+        );
+      } catch (error) {
+        if (error instanceof CoachLimitError) {
+          const reset = new Date(error.resetAt)
+            .toISOString()
+            .slice(0, 16)
+            .replace("T", " ");
+          throw new Failure(
+            429,
+            "Monthly coaching limit reached. Resets " + reset + " UTC.",
+          );
+        }
         throw new Failure(502, "Coach unavailable. Try again later.");
       }
     }

@@ -72,6 +72,15 @@ export async function coachInput(
   };
 }
 export function requireResult(analysis: Analysis) {
+  if (analysis.mode === "limit") {
+    const reset = analysis.resetAt
+      ? new Date(analysis.resetAt).toISOString().slice(0, 16).replace("T", " ")
+      : "the next month";
+    throw new Failure(
+      429,
+      "Monthly coaching limit reached. Resets " + reset + " UTC.",
+    );
+  }
   if (analysis.mode !== "model")
     throw new Failure(503, "Coach unavailable. Try again later.");
   return analysis;
@@ -93,10 +102,10 @@ async function analyze(
     await limit("coach:" + uid, 40);
     const analysis = await evaluate(
       { ...history, proposals: proposal ? [proposal] : [] },
-      { optIn: state.optIn },
+      { uid, optIn: state.optIn },
     );
     return async (db) => {
-      const current = await readPlan(db, uid);
+      const current = await readPlan(db, uid, true);
       checkRevision(current, input.revision);
       requireCoach(current);
       const { mode, result } = requireResult(analysis);

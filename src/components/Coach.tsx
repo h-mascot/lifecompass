@@ -1,4 +1,6 @@
 import { useDraft, DraftStatus } from "./Drafts";
+import { useCallback, useEffect, useState } from "react";
+import { api } from "@/lib/client";
 import { fmt, fields, type Workspace } from "./workspace";
 import { Icon } from "./Frame";
 import { type Findings } from "@/lib/plan";
@@ -18,6 +20,11 @@ export default function Coach({
   check: (text?: string) => Promise<boolean>;
 }) {
   const { plan, optIn, configured } = state;
+  const [budget, setBudget] = useState<{
+    spentMicros: number;
+    capMicros: number;
+    resetAt: string;
+  } | null>();
   const form = useDraft("proposal", { input: "" });
   const { input } = form.values;
   const latest = plan.proposals.filter((p) => p.model).at(-1);
@@ -27,6 +34,22 @@ export default function Coach({
       (a) => !plan.decisions.some((d) => d.nextStep === a.nextStep),
     ) ?? [];
   const on = optIn && configured;
+  const refreshBudget = useCallback(async () => {
+    if (!configured) {
+      setBudget(null);
+      return;
+    }
+    try {
+      setBudget(await api("coach-budget"));
+    } catch {
+      setBudget(null);
+    }
+  }, [configured]);
+  useEffect(() => {
+    void refreshBudget();
+  }, [refreshBudget]);
+  const money = (micros: number) => "$" + (micros / 1_000_000).toFixed(2);
+  const resetDate = (iso: string) => new Date(iso).toISOString().slice(0, 10);
   return (
     <>
       <div className="heading">
@@ -35,7 +58,16 @@ export default function Coach({
           <h1>Coach</h1>
         </div>
         {on && (
-          <button disabled={busy} onClick={() => check()}>
+          <button
+            disabled={busy}
+            onClick={async () => {
+              try {
+                await check();
+              } finally {
+                void refreshBudget();
+              }
+            }}
+          >
             <Icon name="Coach" />
             {busy ? "Checking..." : "Ask the model"}
           </button>
@@ -164,7 +196,11 @@ export default function Coach({
               <form
                 onSubmit={async (e) => {
                   const v = fields(e);
-                  if (await check(v.proposal)) form.commit();
+                  try {
+                    if (await check(v.proposal)) form.commit();
+                  } finally {
+                    void refreshBudget();
+                  }
                 }}
               >
                 <label>
@@ -208,9 +244,16 @@ export default function Coach({
             <h3>Model coaching is {on ? "on" : "off"}</h3>
             <p>
               {configured
-                ? "When you ask the model or check a commitment, your purpose, plan, recent logs, selected answers, reviews, coaching records and proposal are shared with the configured model. Ordinary daily saves stay local."
+                ? "Cloudflare processes each request and forwards it to OpenAI. For coaching or a commitment check, we send your purpose, plan, recent logs, selected answers, reviews, coaching notes and any proposal. For a built-in assessment, we send the question, year, area and enabled evidence excerpts. Ordinary saves stay local. Profile fields and tokens are excluded. Check free text for personal details."
                 : "No entries are sent to a coaching model. You can review or revoke agent access in Settings."}
             </p>
+            {budget && (
+              <p className="muted">
+                This month: {money(budget.spentMicros)} of{" "}
+                {money(budget.capMicros)}
+                {" · "}resets {resetDate(budget.resetAt)} UTC
+              </p>
+            )}
             {configured && (
               <button
                 disabled={busy}

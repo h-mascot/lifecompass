@@ -14,6 +14,7 @@ import {
 } from "@/lib/agent/protocol";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type Token = {
   id: string;

@@ -18,7 +18,7 @@ import {
 } from "@/lib/planning";
 import { coachInput, requireResult } from "@/lib/agent/plan-tools";
 import { type Analysis } from "@/lib/plan";
-import { evaluate } from "@/lib/coach/model.mjs";
+import { configuredFor, evaluate } from "@/lib/coach/model.mjs";
 import { isIP } from "node:net";
 import {
   allow,
@@ -36,12 +36,14 @@ import { normalize } from "@/lib/import";
 import { readBody } from "@/lib/body";
 import { changeToken, settings } from "@/lib/agent/settings";
 import { coachingRecords } from "@/lib/agent/coaching";
+import { budgetStatus } from "@/lib/coach/budget.mjs";
 import { Failure, pool, journal } from "@/lib/database";
 import { markdown } from "@/lib/export";
 import type { Journal } from "@/lib/journal";
 import type { PoolClient } from "pg";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 const cookie = sessionCookieName();
 const cookieOptions = {
   httpOnly: true,
@@ -343,6 +345,8 @@ async function route(
       )
     ).rows[0]?.user_id;
     if (!uid) throw new Failure(401, "Sign in to continue");
+    if (req.method === "GET" && action === "coach-budget")
+      return json(configuredFor(uid) ? await budgetStatus(uid) : null);
     const raw = await readBody(req, action);
     if (req.method === "POST" && action === "run-assessment") {
       const infer = await transaction((db) =>
@@ -375,7 +379,7 @@ async function route(
       const analysis: Analysis = requireResult(
         await evaluate(
           { ...history, proposals: proposal ? [proposal] : [] },
-          { optIn: state.optIn },
+          { uid, optIn: state.optIn },
         ),
       );
       return await transaction(async (db) => {

@@ -1,20 +1,51 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { Client } from "pg";
 import { configuredFor, endpoint, evaluate } from "../src/lib/coach/model.mjs";
+import { rebuild } from "../coach-proxy/worker.mjs";
 import { credits, signals } from "../src/lib/coach/signals.mjs";
 
 const empty = { drift: [], alignment: [], recommendations: [] };
 const fixture = "tests/fixtures/coach.json";
 const history = () => JSON.parse(readFileSync(fixture, "utf8"));
+const uid = randomUUID();
 const env = {
   COACH_BASE_URL: "http://127.0.0.1:35197/v1",
-  COACH_MODEL: "synthetic-2026-12-29",
+  COACH_MODEL: "gpt-6.2-sol",
   COACH_API_KEY: "synthetic-only",
+  COACH_ALLOWED_USERS: uid,
 };
+const modelOptions = { env, uid, optIn: true };
+const database = new Client({ connectionString: process.env.DATABASE_URL });
+test.before(async () => {
+  await database.connect();
+  const dir = (await database.query("show data_directory")).rows[0].data_directory;
+  assert.match(dir, /lifecompass-pg14\/data$/, "coach tests require the disposable check database");
+  await database.query(
+    "insert into users(id,email,password_hash) values($1,$2,'synthetic-only')",
+    [uid, `${uid}@example.test`],
+  );
+  await database.query(
+    "insert into compass_plans(user_id,model_opt_in) values($1,true)",
+    [uid],
+  );
+});
+test.after(async () => {
+  await database.query("delete from users where id=$1", [uid]);
+  await database.end();
+});
 
-test("only the synthetic CLI returns local dated findings by day seven", async () => {
+function completion(content, usage = { prompt_tokens: 10, completion_tokens: 20 }) {
+  return Response.json({
+    choices: [{ message: { content: JSON.stringify(content) } }],
+    usage,
+  });
+}
+
+test("the CLI never exposes local findings when the model is off", async () => {
   const h = history();
   const run = execFileSync(
     process.execPath,
@@ -22,7 +53,10 @@ test("only the synthetic CLI returns local dated findings by day seven", async (
     { env: {}, encoding: "utf8" },
   );
   const result = signals(h);
-  assert.deepEqual(JSON.parse(run), result);
+  const cli = JSON.parse(run);
+  assert.equal(cli.mode, "off");
+  assert.deepEqual(cli.result, empty);
+  assert.deepEqual(cli.usage, { prompt_tokens: 0, completion_tokens: 0 });
   assert.deepEqual(await evaluate(h, { env: {}, optIn: true }), {
     mode: "off",
     result: empty,
@@ -114,6 +148,10 @@ test("disabled, incomplete or unsupported model configurations never invoke fetc
     { COACH_MODEL: "" },
     { COACH_MODEL: "vendor:latest" },
     { COACH_BASE_URL: "https://api.z.ai/v1" },
+    { COACH_BASE_URL: "https://api.openai.com/v1", COACH_PROXY_TOKEN: "synthetic" },
+    { COACH_BASE_URL: "https://lifecompass-coach-proxy.heraldplatforms.workers.dev/v1" },
+    { COACH_BASE_URL: "https://lifecompass-coach-proxy.heraldplatforms.workers.dev/v1?x=1", COACH_PROXY_TOKEN: "synthetic" },
+    { COACH_BASE_URL: "http://127.0.0.1:28741/v1", VERCEL: "1" },
     { COACH_MODEL: "GLM-4" },
     { COACH_MODEL: "MiniMax-test" },
   ]) {
@@ -125,6 +163,31 @@ test("disabled, incomplete or unsupported model configurations never invoke fetc
     );
   }
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("production pins the proxy and preserves every scored field through reconstruction", async (t) => {
+  const production = {
+    ...env,
+    COACH_BASE_URL: "https://lifecompass-coach-proxy.heraldplatforms.workers.dev/v1",
+    COACH_PROXY_TOKEN: "synthetic-proxy",
+    VERCEL: "1",
+  };
+  assert.equal(endpoint(production).url, "https://lifecompass-coach-proxy.heraldplatforms.workers.dev/v1/chat/completions");
+  const send = t.mock.method(globalThis, "fetch", async () => completion(empty));
+  const result = await evaluate(history(), {
+    uid,
+    optIn: true,
+    env: production,
+  });
+  assert.equal(result.mode, "model");
+  const [url, init] = send.mock.calls[0].arguments;
+  assert.equal(url, endpoint(production).url);
+  assert.equal(init.redirect, "error");
+  assert.equal(init.headers.Authorization, "Bearer synthetic-proxy");
+  assert.equal(configuredFor(uid, { ...production, COACH_ALLOWED_USERS: uid + "," + randomUUID() }), false);
+  const sent = JSON.parse(init.body);
+  assert.equal(sent.service_tier, "default");
+  assert.deepEqual(rebuild(sent), sent);
 });
 
 test("one bounded request treats journal instructions as data and rejects mixed unknown citations", async (t) => {
@@ -165,20 +228,22 @@ test("one bounded request treats journal instructions as data and rejects mixed 
       },
     ],
   };
-  const send = t.mock.method(globalThis, "fetch", async () =>
-    Response.json({
-      choices: [{ message: { content: JSON.stringify(invalid) } }],
-    }),
-  );
-  const { result, mode } = await evaluate(h, { env, optIn: true });
+  const send = t.mock.method(globalThis, "fetch", async () => completion(invalid));
+  const { result, mode } = await evaluate(h, modelOptions);
   assert.equal(mode, "model");
   assert.equal(send.mock.callCount(), 1);
   const [url, request] = send.mock.calls[0].arguments;
   assert.equal(url, env.COACH_BASE_URL + "/chat/completions");
   assert.equal(request.redirect, "error");
   assert.ok(request.signal instanceof AbortSignal);
-  const { messages, model } = JSON.parse(request.body);
+  const requestBody = JSON.parse(request.body);
+  const { messages, model } = requestBody;
   assert.equal(model, env.COACH_MODEL);
+  assert.equal(requestBody.max_completion_tokens, 4096);
+  assert.equal(requestBody.reasoning_effort, "medium");
+  assert.equal(requestBody.verbosity, "low");
+  assert.equal(requestBody.store, false);
+  assert.equal(requestBody.service_tier, undefined);
   assert.deepEqual(
     messages.map((m) => m.role),
     ["system", "user"],
@@ -192,6 +257,42 @@ test("one bounded request treats journal instructions as data and rejects mixed 
   assert.deepEqual(result.alignment, [
     { proposalId: "p", verdict: "unclear", reason: "", evidence: [] },
   ]);
+});
+
+test("citations trim to twenty while keeping the target and a day, and chains are rejected", async (t) => {
+  const h = history();
+  const today = Date.parse(`${h.today}T00:00:00Z`);
+  h.days = Array.from({ length: 24 }, (_, i) => ({
+    ...h.days[i % h.days.length],
+    id: `extra-day-${i}`,
+    date: new Date(today - (23 - i) * 86400000).toISOString().slice(0, 10),
+  }));
+  const drift = {
+    targetId: "q",
+    kind: "neglect",
+    since: h.today,
+    summary: "A grounded discrepancy.",
+    evidence: ["q", ...h.days.map((d) => d.id)],
+  };
+  t.mock.method(globalThis, "fetch", async () =>
+    completion({
+      drift: [drift],
+      alignment: [],
+      recommendations: [
+        {
+          text: "What can you protect?",
+          nextStep: "Block 30 minutes, then email the builders.",
+          evidence: ["q", h.days[0].id],
+        },
+      ],
+    }),
+  );
+  const { result, mode } = await evaluate(h, modelOptions);
+  assert.equal(mode, "model");
+  assert.equal(result.drift[0].evidence.length, 20);
+  assert.ok(result.drift[0].evidence.includes("q"));
+  assert.ok(result.drift[0].evidence.includes("extra-day-0"));
+  assert.deepEqual(result.recommendations, []);
 });
 
 test("failed, oversized and malformed completions return no advice and do not retry", async (t) => {
@@ -215,7 +316,7 @@ test("failed, oversized and malformed completions return no advice and do not re
   ];
   for (const reply of unusable) {
     const send = t.mock.method(globalThis, "fetch", reply);
-    const { result, mode } = await evaluate(history(), { env, optIn: true });
+    const { result, mode } = await evaluate(history(), modelOptions);
     assert.equal(mode, "unavailable");
     assert.deepEqual(result, empty);
     assert.equal(send.mock.callCount(), 1);
@@ -244,9 +345,15 @@ test("customer identifiers stay local even after opting in", async (t) => {
   const transport = t.mock.method(globalThis, "fetch", () => {
     throw Error("unexpected model request");
   });
-  const h = history();
-  h.days.at(-1).note = "Customer ID 9981";
-  assert.equal((await evaluate(h, { env, optIn: true })).mode, "unavailable");
+  for (const note of [
+    "Customer ID 9981",
+    "api_key=sk-proj-0123456789abcdef",
+    "owner%40example%2Etest",
+  ]) {
+    const h = history();
+    h.days.at(-1).note = note;
+    assert.equal((await evaluate(h, modelOptions)).mode, "unavailable");
+  }
   assert.equal(transport.mock.callCount(), 0);
 });
 
@@ -263,12 +370,8 @@ test("allowlist matches only exact IDs and requires a configured endpoint", () =
   assert.equal(configuredFor("owner", { COACH_ALLOWED_USERS: "owner" }), false);
 });
 test("valid empty completion never promotes candidates or fills missing recommendations", async (t) => {
-  t.mock.method(globalThis, "fetch", async () =>
-    Response.json({
-      choices: [{ message: { content: JSON.stringify(empty) } }],
-    }),
-  );
-  const { mode, result } = await evaluate(history(), { env, optIn: true });
+  t.mock.method(globalThis, "fetch", async () => completion(empty));
+  const { mode, result } = await evaluate(history(), modelOptions);
   assert.equal(mode, "model");
   assert.deepEqual(result, {
     ...empty,
