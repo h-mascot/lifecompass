@@ -33,19 +33,15 @@ export function useJournalDraft(entry?: Entry, reviews?: ReviewData) {
     } else {
       saved[q.id] = q.type === "list" ? display(v).split("\n") : (v ?? "");
       labels[q.id] = q.title;
+    }
+    if (q.type !== "rating") {
       saved[contextKey(q.id)] = "";
       labels[contextKey(q.id)] = q.title + " context · " + entry?.year;
     }
   }
   for (const n of reviews?.contexts ?? []) {
-    if (n.year === entry?.year) {
+    if (n.year === entry?.year)
       saved[contextKey(n.question_id, n.area_id)] = n.context;
-      labels[contextKey(n.question_id, n.area_id)] =
-        (n.area_id
-          ? LIFE_AREAS.find((a) => a.id === n.area_id)?.name + " context · "
-          : QUESTIONS.find((q) => q.id === n.question_id)?.title +
-            " context · ") + entry?.year;
-    }
   }
   const form = useDraft("journal:" + (entry?.id ?? ""), saved);
   const answers: Record<string, unknown> = {};

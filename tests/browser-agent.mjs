@@ -11,10 +11,12 @@ const base = process.env.BASE_URL,
 const browser = await chromium.launch();
 const packets = [];
 const checks = [];
+const contextLeaks = [];
 const model = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
   const packet = JSON.parse(JSON.parse(body).messages[1].content);
+  contextLeaks.push(body.includes("A note about the ridge."));
   if (!packet.proposals) packets.push(body);
   else checks.push(packet.proposals.length);
   res.end(
@@ -157,6 +159,7 @@ try {
       await field("Gratitude context").fill("A note about the ridge.");
       await click("Save");
       await text("Saved").waitFor();
+      await snap("answer-context", page.locator("#q-gratitude"));
       const {
         reviews: [{ id: review_id }],
       } = await helper.ok("list_reviews");
@@ -239,7 +242,7 @@ try {
       await text("Three uninterrupted months of practice.").waitFor();
       assert.doesNotMatch(
         packets.at(-1),
-        /Wednesday walks|view from the ridge|shorter work week/,
+        /Wednesday walks|view from the ridge|shorter work week|A note about the ridge\./,
       );
       await snap("built-in", health);
       await click("Reviews");
@@ -294,6 +297,10 @@ try {
     }
   }
   assert.equal(packets.length, 2);
+  assert.deepEqual(
+    contextLeaks,
+    contextLeaks.map(() => false),
+  );
   assert.deepEqual(checks, [1, 1, 1, 1, 1, 1]);
 } finally {
   model.close();

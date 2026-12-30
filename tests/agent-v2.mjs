@@ -270,6 +270,185 @@ test("rating context and CLI round trip preserve scores and append distinct long
     ),
   );
 });
+
+test("non-rating context imports use null areas, overwrite with history, and stay scoped", async () => {
+  const writer = client(
+    await issue(owner, ["context:read", "context:write"], "Context writer"),
+  );
+  const importYear = 2098;
+  const initial = {
+    dreams_context: "Dreams from import",
+    word_of_year_context: "Word from import",
+  };
+  const replaced = {
+    dreams_context: "Dreams overwritten",
+    word_of_year_context: "Word overwritten",
+  };
+  assert.deepEqual(
+    await writer.ok("import_rating_context", {
+      year: importYear,
+      data: initial,
+    }),
+    { inserted: 2, updated: 0, skipped: 0, appended: 0 },
+  );
+  const imported = [
+    {
+      year: importYear,
+      question_id: "dreams",
+      area_id: null,
+      context: initial.dreams_context,
+    },
+    {
+      year: importYear,
+      question_id: "word_of_year",
+      area_id: null,
+      context: initial.word_of_year_context,
+    },
+  ];
+  assert.deepEqual(
+    (await writer.ok("get_rating_context", { year: importYear })).contexts,
+    imported,
+  );
+  assert.deepEqual(
+    await writer.ok("import_rating_context", {
+      year: importYear,
+      data: initial,
+    }),
+    { inserted: 0, updated: 0, skipped: 2, appended: 0 },
+  );
+  assert.deepEqual(
+    await writer.ok("import_rating_context", {
+      year: importYear,
+      data: replaced,
+    }),
+    { inserted: 0, updated: 0, skipped: 2, appended: 0 },
+  );
+  assert.deepEqual(
+    await writer.ok("import_rating_context", {
+      year: importYear,
+      overwrite: true,
+      data: replaced,
+    }),
+    { inserted: 0, updated: 2, skipped: 0, appended: 0 },
+  );
+  assert.deepEqual(
+    (await writer.ok("get_rating_context", { year: importYear })).contexts,
+    imported.map((row) => ({
+      ...row,
+      context: replaced[row.question_id + "_context"],
+    })),
+  );
+  const markdown = await (await session(owner, "export?format=md")).text();
+  const markdownLine = importYear + " · dreams · " + replaced.dreams_context;
+  assert.deepEqual(
+    markdown
+      .split("\n")
+      .filter((line) => line.startsWith(importYear + " · dreams")),
+    [markdownLine],
+  );
+
+  const history = (await ownerRequest(owner, "export")).value_history.filter(
+    (row) =>
+      row.kind === "rating_context" &&
+      row.item_key.year === importYear &&
+      row.item_key.area_id === "",
+  );
+  assert.equal(history.length, 2);
+  assert.deepEqual(
+    history.map((row) => [row.item_key.question_id, row.previous_value]).sort(),
+    [
+      ["dreams", initial.dreams_context],
+      ["word_of_year", initial.word_of_year_context],
+    ].sort(),
+  );
+  assert.deepEqual(
+    await writer.ok("get_rating_context", {
+      year: importYear,
+      question_id: "dreams",
+    }),
+    {
+      contexts: [
+        {
+          year: importYear,
+          question_id: "dreams",
+          area_id: null,
+          context: replaced.dreams_context,
+        },
+      ],
+    },
+  );
+
+  const reader = client(await issue(owner, ["context:read"], "Context reader"));
+  assert.deepEqual(
+    (await reader.ok("get_rating_context", { year: importYear })).contexts,
+    (await writer.ok("get_rating_context", { year: importYear })).contexts,
+  );
+  await reader.denied(
+    "save_rating_context",
+    {
+      year: importYear,
+      question_id: "dreams",
+      area_id: null,
+      context: "Reader cannot write",
+    },
+    /Requires/,
+  );
+  await reader.denied(
+    "import_rating_context",
+    { year: importYear, data: initial },
+    /Requires/,
+  );
+
+  assert.deepEqual(
+    (await foreign.ok("get_rating_context", { year: importYear })).contexts,
+    [],
+  );
+  assert.deepEqual(
+    await foreign.ok("import_rating_context", {
+      year: importYear,
+      data: initial,
+    }),
+    { inserted: 2, updated: 0, skipped: 0, appended: 0 },
+  );
+  assert.deepEqual(
+    (await writer.ok("get_rating_context", { year: importYear })).contexts,
+    imported.map((row) => ({
+      ...row,
+      context: replaced[row.question_id + "_context"],
+    })),
+  );
+
+  await writer.denied(
+    "import_rating_context",
+    {
+      year: importYear,
+      question_id: "dreams",
+      data: initial,
+    },
+    /Invalid tool arguments/,
+  );
+
+  await writer.denied(
+    "save_rating_context",
+    {
+      year: importYear,
+      question_id: "dreams",
+      area_id,
+      context: "Invalid non-rating area",
+    },
+    /Invalid tool arguments/,
+  );
+  await writer.denied(
+    "save_rating_context",
+    {
+      year: importYear,
+      question_id: q,
+      area_id: null,
+      context: "Invalid rating area",
+    },
+    /Invalid tool arguments/,
+  );
+});
 test("blind commit, revocation, gaps, identity history, revisions and isolation", async () => {
   const target = { year, review_id };
   const b = {
