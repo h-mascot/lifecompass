@@ -31,6 +31,7 @@ export function settle(
   reservation: CoachReservation | string,
   usage?: CoachUsage | null,
 ): Promise<{ id: string; chargedMicros: number; idempotent: boolean }>;
+export function releaseUnbilled(reservation: CoachReservation): ReturnType<typeof settle>;
 export function budgetStatus(uid: string): Promise<{
   spentMicros: number;
   reservedMicros: number;

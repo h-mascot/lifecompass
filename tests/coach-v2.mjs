@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Client } from "pg";
 import { configuredFor, endpoint, evaluate } from "../src/lib/coach/model.mjs";
+import { rebuild } from "../coach-proxy/worker.mjs";
 import { credits, signals } from "../src/lib/coach/signals.mjs";
 
 const empty = { drift: [], alignment: [], recommendations: [] };
@@ -147,6 +148,9 @@ test("disabled, incomplete or unsupported model configurations never invoke fetc
     { COACH_MODEL: "" },
     { COACH_MODEL: "vendor:latest" },
     { COACH_BASE_URL: "https://api.z.ai/v1" },
+    { COACH_BASE_URL: "https://api.openai.com/v1", COACH_PROXY_TOKEN: "synthetic" },
+    { COACH_BASE_URL: "https://lifecompass-coach-proxy.heraldplatforms.workers.dev/v1" },
+    { COACH_BASE_URL: "https://lifecompass-coach-proxy.heraldplatforms.workers.dev/v1?x=1", COACH_PROXY_TOKEN: "synthetic" },
     { COACH_BASE_URL: "http://127.0.0.1:28741/v1", VERCEL: "1" },
     { COACH_MODEL: "GLM-4" },
     { COACH_MODEL: "MiniMax-test" },
@@ -161,12 +165,14 @@ test("disabled, incomplete or unsupported model configurations never invoke fetc
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test("production endpoint pins OpenAI and requests the standard service tier", async (t) => {
+test("production pins the proxy and preserves every scored field through reconstruction", async (t) => {
   const production = {
     ...env,
-    COACH_BASE_URL: "https://api.openai.com/v1",
+    COACH_BASE_URL: "https://lifecompass-coach-proxy.heraldplatforms.workers.dev/v1",
+    COACH_PROXY_TOKEN: "synthetic-proxy",
+    VERCEL: "1",
   };
-  assert.equal(endpoint(production).url, "https://api.openai.com/v1/chat/completions");
+  assert.equal(endpoint(production).url, "https://lifecompass-coach-proxy.heraldplatforms.workers.dev/v1/chat/completions");
   const send = t.mock.method(globalThis, "fetch", async () => completion(empty));
   const result = await evaluate(history(), {
     uid,
@@ -174,7 +180,14 @@ test("production endpoint pins OpenAI and requests the standard service tier", a
     env: production,
   });
   assert.equal(result.mode, "model");
-  assert.equal(JSON.parse(send.mock.calls[0].arguments[1].body).service_tier, "default");
+  const [url, init] = send.mock.calls[0].arguments;
+  assert.equal(url, endpoint(production).url);
+  assert.equal(init.redirect, "error");
+  assert.equal(init.headers.Authorization, "Bearer synthetic-proxy");
+  assert.equal(configuredFor(uid, { ...production, COACH_ALLOWED_USERS: uid + "," + randomUUID() }), false);
+  const sent = JSON.parse(init.body);
+  assert.equal(sent.service_tier, "default");
+  assert.deepEqual(rebuild(sent), { ...sent, n: 1 });
 });
 
 test("one bounded request treats journal instructions as data and rejects mixed unknown citations", async (t) => {

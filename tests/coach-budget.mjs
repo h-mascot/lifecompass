@@ -280,9 +280,17 @@ test("authenticated HTTP and MCP requests stop at the cap before the fake model"
     [month],
   );
   let calls = 0;
-  const endpoint = new URL(process.env.COACH_BASE_URL);
+  let refusal;
+  const endpoint = new URL(savedEnv.COACH_BASE_URL);
+  assert.equal(endpoint.hostname, "127.0.0.1");
+  assert.equal(endpoint.protocol, "http:");
   const fake = createServer((_req, res) => {
     calls++;
+    if (refusal) {
+      res.writeHead(429, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(refusal));
+      return;
+    }
     res.end(JSON.stringify({ choices: [{ message: { content: "{}" } }] }));
   });
   fake.listen(Number(endpoint.port), endpoint.hostname);
@@ -314,6 +322,29 @@ test("authenticated HTTP and MCP requests stop at the cap before the fake model"
     assert.match(result.content[0].text, /Monthly coaching limit reached.*UTC/);
     assert.equal(calls, 0);
     assert.ok(modelUid);
+
+    // Now the local budget has room, but the proxy has reached its cap.
+    await db.query("update coach_budget_months set spent_micros=0 where month=$1", [month]);
+    const check = () => session(user, "coach", {
+      revision: plan.revision + 1,
+      today: "2026-12-29",
+      useModel: true,
+    });
+    const total = async () => Number((await db.query(
+      "select spent_micros + reserved_micros as total from coach_budget_months where month=$1",
+      [month],
+    )).rows[0].total);
+    refusal = { code: "COACH_LIMIT" };
+    const limit = await check();
+    assert.equal(limit.status, 429);
+    assert.match(await limit.text(), /Monthly coaching limit reached.*UTC/);
+    assert.equal(calls, 1);
+    assert.equal(await total(), 0);
+
+    refusal = { code: "rate_limit" };
+    assert.equal((await check()).status, 503);
+    assert.equal(calls, 2);
+    assert.ok((await total()) > 0);
   } finally {
     await db.query("delete from users where id=$1", [modelUid]);
   }

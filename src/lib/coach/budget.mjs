@@ -275,6 +275,12 @@ export async function reserve(uid, bodyString, env = process.env) {
   });
 }
 
+const UNBILLED = Symbol("proxy declined before dispatch");
+
+export function releaseUnbilled(reservation) {
+  return settle(reservation, UNBILLED);
+}
+
 export async function settle(reservation, usage) {
   const id = reservationFields(reservation);
   return transaction(async (db) => {
@@ -293,7 +299,7 @@ export async function settle(reservation, usage) {
         idempotent: true,
       };
     const reserved = Number(locked.reserved_micros);
-    const charged = actualMicros(usage, reserved);
+    const charged = usage === UNBILLED ? 0 : actualMicros(usage, reserved);
     const month = (
       await db.query(
         "select month from coach_budget_months where month=$1 for update",

@@ -1,16 +1,13 @@
 import { prepare, signals, active } from "./signals.mjs";
-import { reserve, settle, CoachLimitError } from "./budget.mjs";
+import { reserve, settle, releaseUnbilled, CoachLimitError } from "./budget.mjs";
 
 const MODEL = "gpt-6.2-sol";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
+const PROXY = "https://lifecompass-coach-proxy.heraldplatforms.workers.dev/v1";
+
 function productionEndpoint(url) {
-  return (
-    url.protocol === "https:" &&
-    url.hostname === "api.openai.com" &&
-    (url.port === "" || url.port === "443") &&
-    url.pathname.replace(/\/$/, "") === "/v1"
-  );
+  return url.href === PROXY || url.href === PROXY + "/";
 }
 
 function vercel(env) {
@@ -18,15 +15,12 @@ function vercel(env) {
 }
 
 export function endpoint(env = process.env) {
-  const { COACH_BASE_URL: url, COACH_API_KEY: key, COACH_MODEL: model } = env;
-  if (
-    !url ||
-    !key?.trim() ||
-    model?.trim() !== MODEL
-  )
-    return null;
+  const { COACH_BASE_URL: url, COACH_MODEL: model } = env;
+  if (!url || model?.trim() !== MODEL) return null;
   try {
     const u = new URL(url);
+    const key = productionEndpoint(u) ? env.COACH_PROXY_TOKEN : env.COACH_API_KEY;
+    if (!key?.trim()) return null;
     const loopback =
       u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname);
     if (
@@ -299,7 +293,7 @@ async function complete(config, instruction, data, { uid, env, onUsage } = {}) {
     reasoning_effort: "medium",
     verbosity: "low",
     store: false,
-    ...(config.url.startsWith("https://api.openai.com/") && {
+    ...(config.url === PROXY + "/chat/completions" && {
       service_tier: "default",
     }),
     response_format: { type: "json_object" },
@@ -334,6 +328,11 @@ async function complete(config, instruction, data, { uid, env, onUsage } = {}) {
     } catch {
       await settleOnce(undefined);
       throw Error();
+    }
+    if (response.status === 429 && envelope?.code === "COACH_LIMIT") {
+      settlementAttempted = true;
+      await releaseUnbilled(reservation);
+      throw new CoachLimitError(reservation.resetAt);
     }
     const usage = response.ok ? knownUsage(envelope.usage) : undefined;
     await settleOnce(usage);

@@ -244,7 +244,7 @@ export default function Coach({
             <h3>Model coaching is {on ? "on" : "off"}</h3>
             <p>
               {configured
-                ? "When you ask for coaching or check a commitment, OpenAI receives your purpose, plan, recent logs, selected answers, reviews, coaching notes and any proposal. For a built-in assessment, OpenAI receives the question, year, area and enabled evidence excerpts. Ordinary saves stay local. Profile fields and tokens are excluded. Check free text for personal details."
+                ? "Cloudflare processes each request and forwards it to OpenAI. For coaching or a commitment check, we send your purpose, plan, recent logs, selected answers, reviews, coaching notes and any proposal. For a built-in assessment, we send the question, year, area and enabled evidence excerpts. Ordinary saves stay local. Profile fields and tokens are excluded. Check free text for personal details."
                 : "No entries are sent to a coaching model. You can review or revoke agent access in Settings."}
             </p>
             {budget && (
