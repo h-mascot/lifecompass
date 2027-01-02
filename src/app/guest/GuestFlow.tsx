@@ -143,6 +143,8 @@ function ensureGuestIdentityWatch() {
   state.identityWatched = true;
   subscribeGuestIdentityChange(() => {
     guestState().memory = null;
+    // Revoke pending exports even when Guest is unmounted and the marker write failed.
+    guestState().workEpoch += 1;
   });
 }
 

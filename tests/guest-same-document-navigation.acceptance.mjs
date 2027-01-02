@@ -2201,6 +2201,67 @@ test(
 );
 
 test(
+  "a broadcast alone revokes a pending PNG after browser Back to Home",
+  { skip: baseUrl ? false : "set LIFECOMPASS_GUEST_BASE_URL to a running loopback guest route" },
+  async (t) => {
+    const browser = await chromium.launch({ headless: true });
+    const { context, evidence, page, realmProbe, devHmr } = await openGuestOnHome(browser, ANSWER);
+    t.after(async () => {
+      evidence.dispose();
+      await context.close();
+      await browser.close();
+    });
+    const downloads = [];
+    page.on("download", (download) => downloads.push(download));
+    const marker = () => page.evaluate(() => localStorage.getItem("life-compass:guest-identity-epoch"));
+    const baseline = await marker();
+    const pdf = await completeGuestRun(page, ANSWER);
+    await page.getByRole("button", { name: "Create a share card (PNG)", exact: true }).click();
+    await page.getByRole("combobox", { name: "Choose a highlight", exact: true }).selectOption({ index: 1 });
+    await page.getByRole("button", { name: "Confirm this preview", exact: true }).click();
+    await waitForButtonEnabled(page, "Download PNG");
+    await page.evaluate(() => {
+      const native = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+        HTMLCanvasElement.prototype.toBlob = native;
+        native.call(this, (blob) => {
+          if (blob?.size && blob.type === "image/png") window.__releasePng = () => callback(blob);
+        }, ...args);
+      };
+    });
+    await page.getByRole("button", { name: "Download PNG", exact: true }).click();
+    await page.waitForFunction(() => typeof window.__releasePng === "function", null, { timeout: 10000 });
+    await page.goBack();
+    await page.waitForURL((url) => url.pathname === "/");
+    await page.locator(".homePrimary").first().waitFor();
+    await pdf.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => window.__guestRealmProbe), realmProbe);
+
+    // A separate channel observes actual delivery without writing the storage marker.
+    await page.evaluate(() => {
+      const observer = new BroadcastChannel("life-compass:guest-identity");
+      const sender = new BroadcastChannel("life-compass:guest-identity");
+      const payload = JSON.stringify({ n: crypto.randomUUID() });
+      observer.onmessage = (event) => {
+        window.__fallbackDelivered = event.data === payload;
+        observer.close();
+      };
+      sender.postMessage(payload);
+      sender.close();
+    });
+    await page.waitForFunction(() => window.__fallbackDelivered, null, { timeout: 5000 });
+    assert.equal(await marker(), baseline);
+    assert.equal(downloads.length, 0);
+    await page.evaluate(() => window.__releasePng());
+    await page.waitForTimeout(1200);
+    assert.equal(downloads.length, 0, "the old PNG must not download after the broadcast");
+    await assertStorageFreeOf(page, ANSWER);
+    await evidence.flush();
+    await assertTrafficClean(evidence, devHmr, t);
+  },
+);
+
+test(
   "accepted home discard revokes pending exports; restarted work survives unchanged focus",
   {
     skip: baseUrl
