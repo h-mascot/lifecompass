@@ -282,6 +282,7 @@ export default function GuestFlow({
   });
 
   useEffect(() => {
+    const previouslyBound = guestState().identityGenerationBound;
     ensureGuestIdentityWatch();
     // While this guest panel is mounted, an identity transition in any tab
     // discards the visible and retained work right away: the HttpOnly session
@@ -341,6 +342,10 @@ export default function GuestFlow({
         guestState().identityGenerationKnown = false;
       }
     };
+    // The lifetime watcher can clear memory while Guest is unmounted.
+    // Even when restoration had nothing to check, revoke stale work and
+    // bind the clean editor before its first edit.
+    if (previouslyBound) reconcileOnReturn();
     window.addEventListener("focus", reconcileOnReturn);
     window.addEventListener("visibilitychange", reconcileOnReturn);
     window.addEventListener("pageshow", reconcileOnReturn);

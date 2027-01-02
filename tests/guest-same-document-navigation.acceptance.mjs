@@ -263,6 +263,17 @@ test(
   },
 );
 
+async function assertFreshJsonExport(page) {
+  await completeGuestRun(page, "", false, true);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download my reflection (JSON)", exact: true }).click(),
+  ]);
+  const exported = JSON.stringify(JSON.parse(await readFile(await download.path(), "utf8")));
+  assert.ok(exported.includes(ANSWER));
+  assert.ok(!exported.includes(ANSWER_ACCEPTED_EXIT));
+}
+
 test(
   "one insertion survives Back/Forward on initial Start and after a confirmed Home discard",
   { skip: baseUrl ? false : "set LIFECOMPASS_GUEST_BASE_URL to a running loopback guest route" },
@@ -304,14 +315,7 @@ test(
     await page.waitForURL((url) => url.pathname === "/");
     await checkSingleInsertion(ANSWER);
 
-    await completeGuestRun(page, "", false, true);
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download my reflection (JSON)", exact: true }).click(),
-    ]);
-    const exported = JSON.stringify(JSON.parse(await readFile(await download.path(), "utf8")));
-    assert.ok(exported.includes(ANSWER));
-    assert.ok(!exported.includes(ANSWER_ACCEPTED_EXIT));
+    await assertFreshJsonExport(page);
     await assertTrafficClean(evidence, devHmr, t);
   },
 );
@@ -1381,6 +1385,62 @@ async function writeIdentityEpochFrom(sibling) {
     );
   });
 }
+
+test(
+  "Forward after a sibling identity change on Home keeps only new work across refocus and export",
+  { skip: baseUrl ? false : "set LIFECOMPASS_GUEST_BASE_URL to a running loopback guest route" },
+  async (t) => {
+    const browser = await chromium.launch({ headless: true });
+    const { context, evidence, page, realmProbe, devHmr, origin } = await openGuestOnHome(
+      browser,
+      [ANSWER_ACCEPTED_EXIT, ANSWER],
+    );
+    t.after(async () => {
+      evidence.dispose();
+      await context.close();
+      await browser.close();
+    });
+
+    const editor = await enterGuestEditMode(page);
+    await editor.focus();
+    await page.keyboard.insertText(ANSWER_ACCEPTED_EXIT);
+    assert.equal(await editor.inputValue(), ANSWER_ACCEPTED_EXIT);
+    await page.goBack();
+    await page.waitForURL((url) => url.pathname === "/");
+    await page.locator(".homePrimary").first().waitFor();
+    await editor.waitFor({ state: "detached" });
+
+    const sibling = await context.newPage();
+    devHmr.watch(sibling);
+    await sibling.goto(origin + "/");
+    await page.evaluate(() => {
+      window.addEventListener("storage", (event) => {
+        if (event.key === "life-compass:guest-identity-epoch") window.__epochObserved = true;
+      });
+    });
+    await writeIdentityEpochFrom(sibling);
+    await page.waitForFunction(() => window.__epochObserved, null, { timeout: 5000 });
+    await page.bringToFront();
+    await page.goForward();
+    await page.waitForURL("**/guest**");
+    assert.equal(await page.evaluate(() => window.__guestRealmProbe), realmProbe);
+    assert.equal(await editor.inputValue(), "", "the previous identity's edit must be gone");
+
+    await editor.focus();
+    await page.keyboard.insertText(ANSWER);
+    assert.equal(await editor.inputValue(), ANSWER);
+    await sibling.bringToFront();
+    await page.bringToFront();
+    await returnTabToForeground(page);
+    await assertRestoredAnswer(page, ANSWER);
+    await assertFreshJsonExport(page);
+    await assertStorageFreeOf(page, ANSWER_ACCEPTED_EXIT);
+    await assertStorageFreeOf(page, ANSWER);
+    await sibling.close();
+    await evidence.flush();
+    await assertTrafficClean(evidence, devHmr, t);
+  },
+);
 
 test(
   "a missed identity transition reconciles on focus and traversal for typed edits",
