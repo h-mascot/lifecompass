@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { chromium } from "playwright";
 import { openGuestEvidence } from "./guest-evidence.mjs";
@@ -154,7 +155,7 @@ async function openGuestOnHome(browser, answer, initScript) {
   const origin = checkedLoopbackOrigin(baseUrl);
   const { context, evidence } = await openGuestEvidence(browser, {
     contextOptions: { baseURL: origin, viewport: { width: 390, height: 844 } },
-    guestSentinels: [answer],
+    guestSentinels: Array.isArray(answer) ? answer : [answer],
     guestApiAllowlist: [],
   });
   if (initScript) await context.addInitScript(initScript);
@@ -177,6 +178,16 @@ async function enterGuestEditMode(page) {
   const editor = page.locator("textarea").first();
   await editor.waitFor();
   return editor;
+}
+
+async function assertRestoredAnswer(page, answer) {
+  await page.waitForFunction(
+    (expected) => document.querySelector("textarea")?.value === expected,
+    answer,
+    { timeout: 5000 },
+  );
+  assert.equal(await page.locator("textarea").first().inputValue(), answer,
+    "Forward must restore only the current answer");
 }
 
 test(
@@ -248,6 +259,59 @@ test(
     await assertStorageFreeOf(page, ANSWER);
 
     await evidence.flush();
+    await assertTrafficClean(evidence, devHmr, t);
+  },
+);
+
+test(
+  "one insertion survives Back/Forward on initial Start and after a confirmed Home discard",
+  { skip: baseUrl ? false : "set LIFECOMPASS_GUEST_BASE_URL to a running loopback guest route" },
+  async (t) => {
+    const browser = await chromium.launch({ headless: true });
+    const { context, evidence, page, realmProbe, devHmr } = await openGuestOnHome(
+      browser,
+      [ANSWER_ACCEPTED_EXIT, ANSWER],
+    );
+    t.after(async () => {
+      evidence.dispose();
+      await context.close();
+      await browser.close();
+    });
+
+    async function checkSingleInsertion(answer) {
+      const editor = await enterGuestEditMode(page);
+      assert.equal(await editor.inputValue(), "", "Start must open a blank editor");
+      await editor.focus();
+      await page.keyboard.insertText(answer);
+      assert.equal(await editor.inputValue(), answer);
+      await page.goBack();
+      await page.waitForURL((url) => url.pathname === "/");
+      await page.locator(".homePrimary").first().waitFor();
+      await page.goForward();
+      await page.waitForURL("**/guest**");
+      await assertRestoredAnswer(page, answer);
+      assert.equal(await page.evaluate(() => window.__guestRealmProbe), realmProbe);
+      await assertStorageFreeOf(page, answer);
+    }
+
+    await checkSingleInsertion(ANSWER_ACCEPTED_EXIT);
+    const confirm = page.waitForEvent("dialog", { timeout: 5000 });
+    const leave = page.getByRole("link", { name: "Life Compass home" }).first().click();
+    const dialog = await confirm;
+    assert.equal(dialog.type(), "confirm");
+    await dialog.accept();
+    await leave;
+    await page.waitForURL((url) => url.pathname === "/");
+    await checkSingleInsertion(ANSWER);
+
+    await completeGuestRun(page, "", false, true);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Download my reflection (JSON)", exact: true }).click(),
+    ]);
+    const exported = JSON.stringify(JSON.parse(await readFile(await download.path(), "utf8")));
+    assert.ok(exported.includes(ANSWER));
+    assert.ok(!exported.includes(ANSWER_ACCEPTED_EXIT));
     await assertTrafficClean(evidence, devHmr, t);
   },
 );
@@ -2091,7 +2155,7 @@ test(
     const browser = await chromium.launch({ headless: true });
     const { context, evidence, page, realmProbe, devHmr, origin } = await openGuestOnHome(
       browser,
-      DISCARD_ANSWER,
+      [DISCARD_ANSWER, NEW_ANSWER],
       UNAVAILABLE_SIGNAL_INIT,
     );
     t.after(async () => {
@@ -2105,9 +2169,7 @@ test(
     page.on("dialog", (dialog) => {
       dialogs.push(dialog.type());
       if (dialog.type() === "confirm" || dialog.type() === "beforeunload") {
-        // Both the leave confirm and the typed editor's leave warning are
-        // accepted: a dismissal would cancel the traversal the fixture
-        // waits for.
+        // Accept explicit Home discards and record their prompts.
         if (dialog.type() === "confirm") confirms.push(dialog.message());
         dialog.accept().catch(() => {});
         return;
@@ -2295,31 +2357,26 @@ test(
       "work typed after the re-bind must survive an unchanged focus",
     );
 
-    // The old answers never return: a fresh start stays clean, and traversal
-    // cannot resurrect the revoked or invalidated runs. The typed editor
-    // raises the app's genuine leave warning on the traversal; the blanket
-    // dialog handler accepts it and the traversal proceeds under it. This is
-    // in-app navigation the whole way, so the document realm carries through.
+    // Only the edit made under the verified new identity may return.
     await page.goBack();
-    await page.waitForURL((url) => !url.pathname.startsWith("/guest"));
-    await page.waitForTimeout(1200);
+    await page.waitForURL((url) => url.pathname === "/");
+    await page.locator(".homePrimary").first().waitFor();
     await page.goForward();
     await page.waitForURL("**/guest**");
-    assert.equal(
-      await page.locator("textarea").first().inputValue(),
-      "",
-      "revoked work must not return through traversal",
-    );
+    await assertRestoredAnswer(page, NEW_ANSWER);
     assert.equal(
       await page.evaluate((probe) => window.__guestRealmProbe === probe, realmProbe),
       true,
       "the lifecycle fixture must stay in the same document realm",
     );
 
-    // Usable new exports: the restart continues from the verified blank
-    // guest editor this document already shows (no forced re-entry) and
-    // exports both the PDF and a PNG. The blank start is asserted on that
-    // editor BEFORE the deliberate typing of the new run.
+    // Explicitly discard the restored edit before starting the blank export run.
+    const beforeDiscard = confirms.length;
+    await page.getByRole("link", { name: "Life Compass home" }).first().click();
+    await page.waitForURL((url) => url.pathname === "/");
+    assert.equal(confirms.length, beforeDiscard + 1, "Home must confirm the second discard");
+    assert.match(confirms[beforeDiscard], /clear/);
+    await enterGuestEditMode(page);
     assert.equal(
       await page.evaluate(() => window.location.pathname),
       "/guest",
@@ -2355,8 +2412,7 @@ test(
       "the exports must leave the run in the original document realm",
     );
 
-    // A further fresh start in the same document begins blank BEFORE any
-    // typing, proving the last run never persists into a clean restart.
+    // Traverse the completed run and verify the realm and storage boundaries.
     await page.goBack();
     await page.waitForURL((url) => !url.pathname.startsWith("/guest"));
     assert.equal(

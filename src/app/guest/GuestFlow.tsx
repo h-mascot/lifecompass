@@ -377,6 +377,7 @@ export default function GuestFlow({
     const token = crypto.randomUUID();
     guestTagEntry(token);
     guestEntryTokenRef.current = token;
+    if (guestMemoryRef.current) guestMemoryRef.current.token = token;
   }, [hasAnswers, reflection]);
 
   useLayoutEffect(() => {
