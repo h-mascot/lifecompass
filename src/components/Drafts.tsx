@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { broadcastGuestIdentityChange } from "@/lib/guest-identity-signal";
 
 function warn(event: BeforeUnloadEvent) {
   event.preventDefault();
@@ -19,6 +20,7 @@ function warn(event: BeforeUnloadEvent) {
 // request (it can fail), but don't prompt again after the session is gone.
 export function exitAfterLogout() {
   window.removeEventListener("beforeunload", warn);
+  broadcastGuestIdentityChange();
   location.replace("/auth");
 }
 

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Brand, Theme } from "@/components/Frame";
 import { api } from "@/lib/client";
+import { broadcastGuestIdentityChange } from "@/lib/guest-identity-signal";
 export default function Auth() {
   const [signup, set] = useState(false),
     [message, tell] = useState(""),
@@ -46,7 +47,10 @@ export default function Auth() {
                 token,
               });
               if (result.message) tell(result.message);
-              else location.replace("/dashboard");
+              else {
+                broadcastGuestIdentityChange();
+                location.replace("/dashboard");
+              }
             } catch (err) {
               tell(String(err));
               link("");
